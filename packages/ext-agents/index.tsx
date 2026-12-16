@@ -12,7 +12,8 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Cpu, History, ShieldCheck, Users } from "lucide-react";
+import { Activity, Cpu, History, ShieldCheck, Users, Workflow } from "lucide-react";
+import { FlowsTab } from "./flows-tab";
 import { AgentCardsTab } from "./agent-cards-tab";
 import { RunsTab, SkillVersionsTab } from "./versions-tabs";
 import { GuardrailsTab } from "./guardrails-tab";
@@ -72,6 +73,14 @@ export function useExtSettingsTabs(wsId: string) {
           content: <RunsTab wsId={wsId} />,
         },
       );
+    }
+    if (data?.flows === true) {
+      tabs.push({
+        value: "ext-flows",
+        label: "Fluxos",
+        icon: Workflow,
+        content: <FlowsTab wsId={wsId} />,
+      });
     }
     return tabs;
   }, [data, wsId]);

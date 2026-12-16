@@ -9,7 +9,7 @@ O que este fork (astx) acrescenta ao Multica e onde ele encosta no código do up
 | `server/internal/ext/` | Feature flags, catálogo de modelos, gateway LiteLLM, limite por runtime, API `/api/ext` |
 | `server/migrations/9001_*` em diante | Tabelas `ext_*` (migrations do fork começam em 9001) |
 | `server/pkg/db/generated/ext_dbtx.go` | Expõe o `DBTX` do sqlc para o módulo `ext`. Arquivo próprio dentro de um diretório gerado |
-| `packages/ext-agents/` | Abas "Modelos e limites", "Guardrails", "Equipe de agentes", "Versões de skills" e "Execuções" nas Configurações do app web |
+| `packages/ext-agents/` | Abas "Modelos e limites", "Guardrails", "Equipe de agentes", "Versões de skills", "Execuções" e "Fluxos" nas Configurações do app web |
 | `docker-compose.ext.yml`, `deploy/ext/` | LiteLLM e variáveis do fork para self-host |
 
 ## Pontos de ligação no upstream
@@ -24,6 +24,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/internal/handler/workspace.go` | Limpa as tabelas `ext_*` ao excluir o workspace |
 | `server/internal/handler/workspace_delete_manifest_test.go` | Classifica as tabelas `ext_*` no manifesto de exclusão |
 | `server/pkg/agent/claude.go` | Propaga o subtype `error_max_budget_usd` do Claude Code (RF-12) |
+| `server/cmd/server/ext_flows.go` | Arquivo próprio: liga o executor de fluxos ao `IssueService` |
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Método `extRequest` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
@@ -40,6 +41,7 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - `FF_EXT_RUNTIME_LIMITS=true`: limite de execuções paralelas por runtime
 - `FF_EXT_GUARDRAILS=true`: perfis de guardrail, aprovação humana e teto de custo
 - `FF_EXT_VERSIONS=true`: ficha do agente, versões de skills e de agentes, histórico de execuções
+- `FF_EXT_FLOWS=true`: fluxos de agentes (canvas, executor, webhook em `/api/ext-hooks/{token}` e agenda)
 
 ## Ligar sem o LiteLLM
 

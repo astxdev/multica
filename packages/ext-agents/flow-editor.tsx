@@ -1,0 +1,416 @@
+/**
+ * @file flow-editor.tsx
+ * @description Full-screen visual editor for one flow (RF-24, RF-27, RF-30).
+ *
+ * Responsibility: canvas, per-node side panel, publishing, triggers and runs.
+ * Copy is pt-BR (RNF-08).
+ * Layer: web (fork package)
+ */
+"use client";
+
+import "@xyflow/react/style.css";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Background,
+  Controls,
+  Handle,
+  Position,
+  ReactFlow,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  type Edge,
+  type Node,
+  type NodeProps,
+  type OnConnect,
+} from "@xyflow/react";
+import { toast } from "sonner";
+import { Button } from "@multica/ui/components/ui/button";
+import { Input } from "@multica/ui/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@multica/ui/components/ui/native-select";
+import { Textarea } from "@multica/ui/components/ui/textarea";
+import {
+  contractWarnings,
+  flowsApi,
+  type FlowAgent,
+  type FlowDetail,
+  type FlowGraph,
+  type FlowNode,
+  type FlowRunDetail,
+} from "./flows-api";
+import { extKeys } from "./keys";
+import { useExtMutation } from "./shared";
+
+type StepData = { step: FlowNode };
+type StepNode = Node<StepData, "step">;
+
+const TYPE_LABELS: Record<string, string> = {
+  trigger: "Gatilho",
+  agent: "Agente",
+  condition: "Condição",
+  approval: "Aprovação humana",
+  output: "Saída",
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  running: "rodando",
+  waiting_approval: "aguardando aprovação",
+  completed: "concluída",
+  failed: "falhou",
+  cancelled: "cancelada",
+};
+
+const STATUS_RING: Record<string, string> = {
+  running: "ring-2 ring-primary animate-pulse",
+  waiting_approval: "ring-2 ring-warning",
+  completed: "ring-2 ring-success",
+  failed: "ring-2 ring-destructive",
+};
+
+/** Status of each node in the run being watched; empty when none is selected. */
+const RunStatusContext = createContext<Record<string, string>>({});
+
+function StepNodeView({ data, selected }: NodeProps<StepNode>) {
+  const status = useContext(RunStatusContext)[data.step.id];
+  const { type, id } = data.step;
+  return (
+    <div
+      className={`min-w-44 rounded-xl border bg-background px-3 py-2 ${selected ? "border-primary" : "border-surface-border"} ${status ? (STATUS_RING[status] ?? "") : ""}`}
+    >
+      {type !== "trigger" && <Handle type="target" position={Position.Left} />}
+      <p className="text-caption text-muted-foreground">{TYPE_LABELS[type] ?? type}</p>
+      <p className="text-body font-medium">{id}</p>
+      {status && <p className="text-caption text-muted-foreground">{STATUS_LABELS[status] ?? status}</p>}
+      {type === "condition" ? (
+        <>
+          <Handle type="source" id="true" position={Position.Right} style={{ top: "30%" }} />
+          <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} />
+          <p className="mt-1 text-right text-caption text-muted-foreground">sim ↗ · não ↘</p>
+        </>
+      ) : (
+        type !== "output" && <Handle type="source" position={Position.Right} />
+      )}
+    </div>
+  );
+}
+
+const nodeTypes = { step: StepNodeView };
+
+const toNodes = (graph: FlowGraph): StepNode[] =>
+  graph.nodes.map((step) => ({ id: step.id, type: "step", position: step.position, data: { step } }));
+
+const toEdges = (graph: FlowGraph): Edge[] =>
+  graph.edges.map((e) => ({
+    id: `${e.source}:${e.handle ?? ""}:${e.target}`,
+    source: e.source,
+    target: e.target,
+    sourceHandle: e.handle || null,
+  }));
+
+const FIELD = "block space-y-1";
+const LABEL = "text-caption text-muted-foreground";
+
+function NodePanel(props: {
+  step: FlowNode;
+  agents: FlowAgent[];
+  onChange: (patch: Partial<FlowNode>) => void;
+  onDelete: () => void;
+}) {
+  const { step, onChange } = props;
+  const promptLabel =
+    step.type === "agent" ? "Instrução para o agente"
+    : step.type === "approval" ? "O que a pessoa vai aprovar"
+    : "Resultado do fluxo";
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className={LABEL}>{TYPE_LABELS[step.type] ?? step.type}</p>
+        <p className="text-body font-semibold">{step.id}</p>
+      </div>
+      {step.type === "agent" && (
+        <label className={FIELD}>
+          <span className={LABEL}>Agente</span>
+          <NativeSelect size="sm" value={step.agent_id ?? ""} onChange={(e) => onChange({ agent_id: e.target.value })}>
+            <NativeSelectOption value="">Escolha um agente</NativeSelectOption>
+            {props.agents.map((a) => (
+              <NativeSelectOption key={a.id} value={a.id}>{a.name}</NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
+      {(step.type === "agent" || step.type === "approval" || step.type === "output") && (
+        <label className={FIELD}>
+          <span className={LABEL}>{promptLabel}</span>
+          <Textarea rows={8} value={step.prompt ?? ""} onChange={(e) => onChange({ prompt: e.target.value })} />
+          <span className={LABEL}>
+            Use {"{{entrada.campo}}"} para os dados do gatilho e {"{{nos.id_do_no.saida.campo}}"} para a saída de um nó anterior. Resposta em texto livre fica em saida.texto.
+          </span>
+        </label>
+      )}
+      {step.type === "condition" && (
+        <>
+          <label className={FIELD}>
+            <span className={LABEL}>Campo</span>
+            <Input value={step.field ?? ""} placeholder="nos.resumo.saida.palavras" onChange={(e) => onChange({ field: e.target.value })} />
+          </label>
+          <label className={FIELD}>
+            <span className={LABEL}>Operador</span>
+            <NativeSelect size="sm" value={step.operator ?? ""} onChange={(e) => onChange({ operator: e.target.value })}>
+              <NativeSelectOption value="">Escolha</NativeSelectOption>
+              <NativeSelectOption value="equals">é igual a</NativeSelectOption>
+              <NativeSelectOption value="not_equals">é diferente de</NativeSelectOption>
+              <NativeSelectOption value="contains">contém</NativeSelectOption>
+              <NativeSelectOption value="greater_than">é maior que</NativeSelectOption>
+              <NativeSelectOption value="less_than">é menor que</NativeSelectOption>
+              <NativeSelectOption value="exists">existe</NativeSelectOption>
+            </NativeSelect>
+          </label>
+          {step.operator !== "exists" && (
+            <label className={FIELD}>
+              <span className={LABEL}>Valor</span>
+              <Input value={step.value ?? ""} onChange={(e) => onChange({ value: e.target.value })} />
+            </label>
+          )}
+        </>
+      )}
+      {step.type !== "trigger" && (
+        <Button size="sm" variant="outline" onClick={props.onDelete}>Remover nó</Button>
+      )}
+    </div>
+  );
+}
+
+function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
+  const { run } = props;
+  const decide = useExtMutation(props.wsId, (approve: boolean) => flowsApi.decide(run.id, approve));
+  const retry = useExtMutation(props.wsId, () => flowsApi.retry(run.id));
+  const cancel = useExtMutation(props.wsId, () => flowsApi.cancel(run.id));
+  const show = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
+  return (
+    <div className="space-y-3">
+      <p className="text-body font-medium">{STATUS_LABELS[run.status] ?? run.status}</p>
+      {run.error && <p className="text-caption break-words text-destructive">{run.error}</p>}
+      <div className="flex flex-wrap gap-2">
+        {run.status === "waiting_approval" && (
+          <>
+            <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate(true)}>Aprovar</Button>
+            <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate(false)}>Negar</Button>
+          </>
+        )}
+        {run.status === "failed" && (
+          <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Tentar de novo</Button>
+        )}
+        {(run.status === "running" || run.status === "waiting_approval") && (
+          <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>Cancelar</Button>
+        )}
+      </div>
+      {run.nodes.map((node) => (
+        <details key={node.node_id} className="rounded-lg border border-surface-border p-2" open={node.status !== "completed"}>
+          <summary className="cursor-pointer text-caption">
+            {node.node_id} · {STATUS_LABELS[node.status] ?? node.status}
+            {node.cost_usd !== null && ` · US$ ${node.cost_usd.toFixed(2)}`}
+          </summary>
+          <div className="mt-2 space-y-2 text-caption break-words whitespace-pre-wrap">
+            {node.models && <p className="text-muted-foreground">{node.models} · {node.input_tokens} entrada / {node.output_tokens} saída</p>}
+            {node.input != null && <p><span className="text-muted-foreground">Entrada: </span>{show(node.input)}</p>}
+            {node.output != null && <p><span className="text-muted-foreground">Saída: </span>{show(node.output)}</p>}
+            {node.error && <p className="text-destructive">{node.error}</p>}
+          </div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function TriggersPanel(props: { wsId: string; detail: FlowDetail }) {
+  const { flow } = props.detail;
+  const [cron, setCron] = useState(flow.service?.cron ?? "");
+  const [active, setActive] = useState(flow.service?.active ?? true);
+  const [input, setInput] = useState("{}");
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const save = useExtMutation(props.wsId, () =>
+    flowsApi.service(flow.id, { active, cron, timezone: flow.service?.timezone || "America/Sao_Paulo" }),
+  );
+  const start = useExtMutation(props.wsId, (value: unknown) => flowsApi.start(flow.id, value));
+  const webhook = useExtMutation(props.wsId, async () => {
+    setWebhookUrl(window.location.origin + (await flowsApi.webhook(flow.id)));
+  });
+  if (!flow.service) return <p className={LABEL}>Publique o fluxo para liberar os gatilhos.</p>;
+  const run = () => {
+    try {
+      start.mutate(JSON.parse(input), { onSuccess: () => toast.success("Execução iniciada") });
+    } catch {
+      toast.error("A entrada não é um JSON válido");
+    }
+  };
+  return (
+    <div className="space-y-4">
+      <label className={FIELD}>
+        <span className={LABEL}>Entrada (JSON)</span>
+        <Textarea rows={3} className="font-mono" value={input} onChange={(e) => setInput(e.target.value)} />
+      </label>
+      <Button size="sm" disabled={start.isPending} onClick={run}>Rodar agora</Button>
+      <label className={FIELD}>
+        <span className={LABEL}>Agenda (cron, vazio = sem agenda)</span>
+        <Input value={cron} placeholder="0 8 * * 1-5" onChange={(e) => setCron(e.target.value)} />
+      </label>
+      <label className="flex items-center gap-2 text-caption">
+        <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+        Serviço ativo
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Gatilhos salvos") })}>Salvar gatilhos</Button>
+        <Button size="sm" variant="outline" disabled={webhook.isPending} onClick={() => webhook.mutate(undefined)}>
+          {flow.service.has_webhook ? "Gerar nova URL de webhook" : "Criar webhook"}
+        </Button>
+      </div>
+      {webhookUrl && (
+        <div className="space-y-1">
+          <p className={LABEL}>Copie agora: a URL não será mostrada de novo.</p>
+          <code className="block text-caption break-all select-all">{webhookUrl}</code>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }) {
+  const { wsId, detail } = props;
+  const { flow, agents } = detail;
+  const [name, setName] = useState(flow.name);
+  const [nodes, setNodes, onNodesChange] = useNodesState<StepNode>(toNodes(flow.draft));
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(flow.draft));
+  const [runId, setRunId] = useState("");
+
+  const graph = useMemo<FlowGraph>(
+    () => ({
+      nodes: nodes.map((n) => ({ ...n.data.step, position: n.position })),
+      edges: edges.map((e) => ({ source: e.source, target: e.target, handle: e.sourceHandle ?? undefined })),
+    }),
+    [nodes, edges],
+  );
+  const warnings = useMemo(() => contractWarnings(graph, agents), [graph, agents]);
+  const selected = nodes.find((n) => n.selected);
+
+  const onConnect: OnConnect = useCallback((c) => setEdges((all) => addEdge(c, all)), [setEdges]);
+
+  const addNode = (type: string) => {
+    let i = nodes.length;
+    while (nodes.some((n) => n.id === `${type}_${i}`)) i += 1;
+    const step: FlowNode = { id: `${type}_${i}`, type, position: { x: 240 * nodes.length, y: 80 } };
+    setNodes((all) => [...all, { id: step.id, type: "step", position: step.position, data: { step } }]);
+  };
+  const patchNode = (id: string, patch: Partial<FlowNode>) =>
+    setNodes((all) => all.map((n) => (n.id === id ? { ...n, data: { step: { ...n.data.step, ...patch } } } : n)));
+  const deleteNode = (id: string) => {
+    setNodes((all) => all.filter((n) => n.id !== id));
+    setEdges((all) => all.filter((e) => e.source !== id && e.target !== id));
+  };
+
+  const save = useExtMutation(wsId, () => flowsApi.save(flow.id, name, graph));
+  const publish = useExtMutation(wsId, async () => {
+    await flowsApi.save(flow.id, name, graph);
+    await flowsApi.publish(flow.id);
+  });
+
+  const runs = useQuery({
+    queryKey: extKeys.flowRuns(wsId, flow.id),
+    queryFn: () => flowsApi.runs(flow.id),
+    refetchInterval: 5000,
+  });
+  const run = useQuery({
+    queryKey: extKeys.flowRun(wsId, runId),
+    queryFn: () => flowsApi.run(runId),
+    enabled: runId !== "",
+    refetchInterval: 3000,
+  });
+  const statuses = useMemo(
+    () => Object.fromEntries((run.data?.nodes ?? []).map((n) => [n.node_id, n.status])),
+    [run.data],
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-background">
+      <header className="flex flex-wrap items-center gap-2 border-b border-surface-border p-3">
+        <Button size="sm" variant="outline" onClick={props.onClose}>Voltar</Button>
+        <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
+        <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
+        <div className="ml-auto flex flex-wrap gap-2">
+          {(["agent", "condition", "approval", "output"] as const).map((type) => (
+            <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
+          ))}
+          <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
+          <Button size="sm" disabled={publish.isPending} onClick={() => publish.mutate(undefined, { onSuccess: () => toast.success("Fluxo publicado") })}>Publicar</Button>
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1">
+          <RunStatusContext.Provider value={statuses}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              fitView
+            >
+              <Background />
+              <Controls />
+            </ReactFlow>
+          </RunStatusContext.Provider>
+        </div>
+        <aside className="w-80 space-y-6 overflow-y-auto border-l border-surface-border p-4">
+          {warnings.map((w) => (
+            <p key={w} className="text-caption text-warning">{w}</p>
+          ))}
+          {selected ? (
+            <NodePanel
+              key={selected.id}
+              step={selected.data.step}
+              agents={agents}
+              onChange={(patch) => patchNode(selected.id, patch)}
+              onDelete={() => deleteNode(selected.id)}
+            />
+          ) : (
+            <>
+              <TriggersPanel wsId={wsId} detail={detail} />
+              <div className="space-y-2">
+                <p className="text-body font-semibold">Execuções</p>
+                {runs.data?.length === 0 && <p className={LABEL}>Nenhuma execução ainda.</p>}
+                {runs.data?.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className={`block w-full rounded-lg border p-2 text-left text-caption ${r.id === runId ? "border-primary" : "border-surface-border"}`}
+                    onClick={() => setRunId(r.id === runId ? "" : r.id)}
+                  >
+                    {new Date(r.created_at).toLocaleString("pt-BR")} · {STATUS_LABELS[r.status] ?? r.status}
+                  </button>
+                ))}
+              </div>
+              {run.data && <RunPanel wsId={wsId} run={run.data} />}
+            </>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Loads a flow and opens it in the full-screen editor.
+ *
+ * @param props.wsId - Current workspace id
+ * @param props.flowId - Flow to edit
+ * @param props.onClose - Called when the user leaves the editor
+ */
+export function FlowEditor(props: { wsId: string; flowId: string; onClose: () => void }) {
+  const detail = useQuery({
+    queryKey: extKeys.flow(props.wsId, props.flowId),
+    queryFn: () => flowsApi.get(props.flowId),
+  });
+  if (!detail.data) return null;
+  return <Canvas wsId={props.wsId} detail={detail.data} onClose={props.onClose} />;
+}

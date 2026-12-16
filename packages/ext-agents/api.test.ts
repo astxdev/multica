@@ -19,6 +19,7 @@ describe("ext api parsing", () => {
         runtime_limits: false,
         guardrails: false,
       versions: false,
+      flows: false,
       });
     },
   );
@@ -29,6 +30,7 @@ describe("ext api parsing", () => {
       runtime_limits: false,
       guardrails: false,
       versions: false,
+      flows: false,
     });
   });
 
