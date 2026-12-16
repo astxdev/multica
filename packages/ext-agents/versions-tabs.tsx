@@ -91,6 +91,7 @@ const STATUS_LABELS: Record<string, string> = {
   completed: "concluída",
   failed: "falhou",
   cancelled: "cancelada",
+  cost_exceeded: "custo excedido",
 };
 
 const compact = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
@@ -141,11 +142,20 @@ export function RunsTab({ wsId }: { wsId: string }) {
                 {run.agent_name}
                 {run.agent_version !== null && <span className="ml-2 font-normal text-muted-foreground">v{run.agent_version}</span>}
               </p>
-              <span className={run.status === "failed" ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>
+              <span className={run.status === "failed" || run.status === "cost_exceeded" ? "text-caption text-destructive" : "text-caption text-muted-foreground"}>
                 {STATUS_LABELS[run.status] ?? run.status}
               </span>
             </div>
             <p className="mt-0.5 text-caption text-muted-foreground">{runDetails(run)}</p>
+            {(run.input || run.output) && (
+              <details className="mt-1">
+                <summary className="cursor-pointer text-caption text-muted-foreground">Entrada e saída</summary>
+                <div className="mt-2 max-h-64 space-y-2 overflow-y-auto text-caption break-words whitespace-pre-wrap">
+                  {run.input && <p><span className="text-muted-foreground">Entrada: </span>{run.input}</p>}
+                  {run.output && <p><span className="text-muted-foreground">Saída: </span>{run.output}</p>}
+                </div>
+              </details>
+            )}
             {run.error && <p className="mt-1 text-caption break-words text-destructive">{run.error}</p>}
           </div>
         ))}

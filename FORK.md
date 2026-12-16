@@ -23,6 +23,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/internal/handler/daemon.go` | No claim da task: modelo do gateway e argumentos dos guardrails |
 | `server/internal/handler/workspace.go` | Limpa as tabelas `ext_*` ao excluir o workspace |
 | `server/internal/handler/workspace_delete_manifest_test.go` | Classifica as tabelas `ext_*` no manifesto de exclusão |
+| `server/pkg/agent/claude.go` | Propaga o subtype `error_max_budget_usd` do Claude Code (RF-12) |
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Método `extRequest` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
@@ -80,4 +81,4 @@ docker compose -f docker-compose.selfhost.yml \
 - O teto por task é o `max_budget` da chave virtual. Não é o teto por perfil do RF-12.
 - Guardrails valem para agentes com runtime Claude Code. Em outro runtime, ou em agente com skills do runtime desativadas, a task falha em vez de rodar sem guardrail.
 - Regras `Bash(trecho)` comparam texto: servem para pedir aprovação de ações comuns, não contêm um agente hostil com Bash liberado. Para isso use "Somente leitura".
-- Ao atingir o teto de custo a task termina como `failed`, com a mensagem genérica do daemon (não há o status `custo_excedido`).
+- Ao atingir o teto de custo a task termina como `failed` no upstream, com `error_max_budget_usd` na mensagem; a tela Execuções mostra "custo excedido". Exige daemon compilado deste fork.

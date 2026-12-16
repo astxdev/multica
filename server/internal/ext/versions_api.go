@@ -212,6 +212,8 @@ type Run struct {
 	AgentName       string    `json:"agent_name"`
 	AgentVersion    *int      `json:"agent_version"`
 	Status          string    `json:"status"`
+	Input           string    `json:"input"`
+	Output          string    `json:"output"`
 	Error           string    `json:"error"`
 	Models          string    `json:"models"`
 	InputTokens     int64     `json:"input_tokens"`
@@ -228,7 +230,11 @@ func (a *API) listRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := a.DB.Query(r.Context(), `
-		SELECT t.id::text, ag.name, tv.version, t.status, left(COALESCE(t.error, ''), 500),
+		SELECT t.id::text, ag.name, tv.version,
+		  CASE WHEN t.status = 'failed' AND t.error LIKE '%error_max_budget_usd%' THEN 'cost_exceeded' ELSE t.status END,
+		  left(COALESCE(t.trigger_summary, t.handoff_note, ''), 4000),
+		  left(COALESCE(t.result->>'output', ''), 4000),
+		  left(COALESCE(t.error, ''), 500),
 		  COALESCE(u.models, ''), COALESCE(u.input_tokens, 0), COALESCE(u.output_tokens, 0),
 		  u.ticks::float8 / 1e10,
 		  EXTRACT(EPOCH FROM t.completed_at - t.started_at)::bigint,
@@ -250,7 +256,7 @@ func (a *API) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Run, error) {
 		var x Run
-		return x, row.Scan(&x.ID, &x.AgentName, &x.AgentVersion, &x.Status, &x.Error, &x.Models, &x.InputTokens, &x.OutputTokens, &x.CostUSD, &x.DurationSeconds, &x.Blocks, &x.CreatedAt)
+		return x, row.Scan(&x.ID, &x.AgentName, &x.AgentVersion, &x.Status, &x.Input, &x.Output, &x.Error, &x.Models, &x.InputTokens, &x.OutputTokens, &x.CostUSD, &x.DurationSeconds, &x.Blocks, &x.CreatedAt)
 	})
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to read runs")

@@ -30,6 +30,8 @@ const runSchema = z.object({
   agent_name: z.string().default(""),
   agent_version: z.number().nullable().default(null),
   status: z.string(),
+  input: z.string().default(""),
+  output: z.string().default(""),
   error: z.string().default(""),
   models: z.string().default(""),
   input_tokens: z.number().default(0),
