@@ -629,6 +629,19 @@ export class ApiClient {
     return res.json() as Promise<T>;
   }
 
+  // FORK: entry point for the fork's /api/ext endpoints (packages/ext-agents),
+  // so they reuse the standard auth, CSRF and error handling. Returns unknown
+  // on purpose: callers must parse the body with a schema.
+  async extRequest(
+    path: string,
+    init?: { method?: string; body?: unknown },
+  ): Promise<unknown> {
+    return this.fetch<unknown>(`/api/ext${path}`, {
+      method: init?.method,
+      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  }
+
   // Auth
   async sendCode(email: string): Promise<void> {
     await this.fetch("/auth/send-code", {

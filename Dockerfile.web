@@ -11,6 +11,8 @@ COPY apps/web/source.config.ts apps/web/source.config.ts
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
 COPY packages/views/package.json packages/views/
+# FORK: manifest of the fork's UI package, needed by pnpm install.
+COPY packages/ext-agents/package.json packages/ext-agents/
 COPY packages/tsconfig/package.json packages/tsconfig/
 COPY packages/eslint-config/package.json packages/eslint-config/
 
