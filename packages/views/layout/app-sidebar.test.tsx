@@ -125,6 +125,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
     inbox: () => "/acme/inbox",
     chat: () => "/acme/chat",
     myIssues: () => "/acme/my-issues",
+    dailyTasks: () => "/acme/daily-tasks",
     issues: () => "/acme/issues",
     projects: () => "/acme/projects",
     autopilots: () => "/acme/autopilots",

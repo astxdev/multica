@@ -7,6 +7,7 @@
 - `daily_task` entrou na limpeza de exclusão de workspace
 - Teste de rotas do core passou a conhecer `dailyTasks`
 - Fallbacks do mobile ganharam `archived_at` / `archived_by`
+- Mocks de 4 testes de `packages/views` atualizados (Daily Tasks, exportação, arquivamento)
 
 ## Por que foi alterado
 CI e Mobile Verify falhavam na main desde as features Daily Tasks e arquivamento. A exclusão de workspace deixava linhas órfãs em `daily_task`.
