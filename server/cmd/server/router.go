@@ -247,6 +247,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// FORK: published skill versions and agent versions (RF-16, RF-17, RF-22).
 	h.Versions = &ext.Versions{DB: pool, Flags: opts.FeatureFlags}
 	h.TaskService.SkillVersions = h.Versions
+	// FORK: flow executor (RF-28). Agent steps are ordinary issues assigned to the agent.
+	startFlowEngine(pool, opts.FeatureFlags, h.IssueService)
 	// FORK: per-runtime parallelism limit (RF-06).
 	h.TaskService.ClaimGuard = (&ext.RuntimeLimiter{Flags: opts.FeatureFlags}).Check
 	h.TaskService.Metrics = opts.BusinessMetrics
@@ -957,6 +959,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// dev keeps working without exposing the metrics on a public listener.
 	r.Get("/health/realtime", realtimeMetricsHandler(os.Getenv("REALTIME_METRICS_TOKEN")))
 
+	// FORK: public flow trigger, authenticated by the token in the path (RF-25).
+	r.Post("/api/ext-hooks/{token}", (&ext.API{DB: pool, Flags: opts.FeatureFlags}).Webhook)
+
 	// WebSocket
 	mc := &membershipChecker{queries: queries}
 	pr := &patResolver{queries: queries, cache: patCache}
@@ -1565,7 +1570,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/api/ext-guard/check", h.Guardrails.Check)
 
 			// FORK: model catalog and runtime limits, human owners/admins only.
-			(&ext.API{DB: pool, Flags: opts.FeatureFlags}).Mount(r,
+			(&ext.API{DB: pool, Flags: opts.FeatureFlags, NextRun: service.ComputeNextRun}).Mount(r,
 				middleware.RequireWorkspaceRole(queries, "owner", "admin"),
 				handler.RequireHumanActor,
 			)

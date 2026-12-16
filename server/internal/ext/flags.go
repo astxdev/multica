@@ -16,6 +16,7 @@ const (
 	FlagRuntimeLimits = "ext_runtime_limits"
 	FlagGuardrails    = "ext_guardrails"
 	FlagVersions      = "ext_versions"
+	FlagFlows         = "ext_flows"
 )
 
 func enabled(ctx context.Context, flags *featureflag.Service, key string) bool {
