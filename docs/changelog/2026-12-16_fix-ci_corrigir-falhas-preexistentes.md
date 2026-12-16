@@ -7,6 +7,7 @@
 - `daily_task` entrou na limpeza de exclusão de workspace
 - Teste de rotas do core passou a conhecer `dailyTasks`
 - Fallbacks do mobile ganharam `archived_at` / `archived_by`
+- Imagens de serviço do job backend puxadas pelo `mirror.gcr.io` (o Docker Hub recusava o pull)
 - Mocks de 4 testes de `packages/views` atualizados (Daily Tasks, exportação, arquivamento)
 
 ## Por que foi alterado
