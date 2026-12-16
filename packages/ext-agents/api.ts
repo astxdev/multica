@@ -12,6 +12,8 @@ import { z } from "zod";
 const configSchema = z.object({
   model_gateway: z.boolean(),
   runtime_limits: z.boolean(),
+  // Absent on servers that predate the guardrails feature.
+  guardrails: z.boolean().default(false),
 });
 
 const modelSchema = z.object({
@@ -53,7 +55,7 @@ export function parseExtConfig(data: unknown): ExtConfig {
   return parseWithFallback<ExtConfig>(
     data,
     configSchema,
-    { model_gateway: false, runtime_limits: false },
+    { model_gateway: false, runtime_limits: false, guardrails: false },
     { endpoint: "GET /api/ext/config" },
   );
 }

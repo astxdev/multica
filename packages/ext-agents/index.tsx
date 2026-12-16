@@ -12,7 +12,8 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cpu } from "lucide-react";
+import { Cpu, ShieldCheck } from "lucide-react";
+import { GuardrailsTab } from "./guardrails-tab";
 import { extApi } from "./api";
 import { extKeys } from "./keys";
 import { ExtSettingsTab } from "./settings-tab";
@@ -30,18 +31,24 @@ export function useExtSettingsTabs(wsId: string) {
     queryFn: extApi.config,
     retry: false,
   });
-  return useMemo(
-    () =>
-      data && (data.model_gateway === true || data.runtime_limits === true)
-        ? [
-            {
-              value: "ext-models",
-              label: "Modelos e limites",
-              icon: Cpu,
-              content: <ExtSettingsTab wsId={wsId} config={data} />,
-            },
-          ]
-        : [],
-    [data, wsId],
-  );
+  return useMemo(() => {
+    const tabs = [];
+    if (data && (data.model_gateway === true || data.runtime_limits === true)) {
+      tabs.push({
+        value: "ext-models",
+        label: "Modelos e limites",
+        icon: Cpu,
+        content: <ExtSettingsTab wsId={wsId} config={data} />,
+      });
+    }
+    if (data?.guardrails === true) {
+      tabs.push({
+        value: "ext-guardrails",
+        label: "Guardrails",
+        icon: ShieldCheck,
+        content: <GuardrailsTab wsId={wsId} />,
+      });
+    }
+    return tabs;
+  }, [data, wsId]);
 }

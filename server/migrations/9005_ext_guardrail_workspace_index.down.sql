@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS ext_guardrail_event_workspace_idx;

@@ -242,6 +242,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.TaskService.FeatureFlags = opts.FeatureFlags
 	// FORK: per-agent model gateway (RF-03).
 	h.ModelGateway = ext.NewGateway(opts.FeatureFlags, ext.GatewayConfigFromEnv())
+	// FORK: per-agent guardrails (RF-09 to RF-12).
+	h.Guardrails = &ext.Guardrails{DB: pool, Flags: opts.FeatureFlags}
 	// FORK: per-runtime parallelism limit (RF-06).
 	h.TaskService.ClaimGuard = (&ext.RuntimeLimiter{Flags: opts.FeatureFlags}).Check
 	h.TaskService.Metrics = opts.BusinessMetrics
@@ -1555,6 +1557,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
 			})
+
+			// FORK: called by the agent's PreToolUse hook with its task token.
+			r.Post("/api/ext-guard/check", h.Guardrails.Check)
 
 			// FORK: model catalog and runtime limits, human owners/admins only.
 			(&ext.API{DB: pool, Flags: opts.FeatureFlags}).Mount(r,

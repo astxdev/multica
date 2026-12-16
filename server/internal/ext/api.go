@@ -64,6 +64,7 @@ func (a *API) Mount(r chi.Router, guards ...func(http.Handler) http.Handler) {
 	r.Route("/api/ext", func(r chi.Router) {
 		r.Use(guards...)
 		r.Get("/config", a.getConfig)
+		a.mountGuardrails(r)
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireFlag(FlagModelGateway))
 			r.Get("/models", a.listModels)
@@ -128,6 +129,7 @@ func (a *API) getConfig(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]bool{
 		"model_gateway":  enabled(r.Context(), a.Flags, FlagModelGateway),
 		"runtime_limits": enabled(r.Context(), a.Flags, FlagRuntimeLimits),
+		"guardrails":     enabled(r.Context(), a.Flags, FlagGuardrails),
 	})
 }
 
