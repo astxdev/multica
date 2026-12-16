@@ -19,6 +19,7 @@ services:
       FF_EXT_MODEL_GATEWAY: ${FF_EXT_MODEL_GATEWAY:-true}
       FF_EXT_RUNTIME_LIMITS: ${FF_EXT_RUNTIME_LIMITS:-true}
       FF_EXT_GUARDRAILS: ${FF_EXT_GUARDRAILS:-true}
+      FF_EXT_VERSIONS: ${FF_EXT_VERSIONS:-true}
       MULTICA_EXT_LITELLM_URL: http://litellm:4000
       # How agent processes reach LiteLLM. The default fits a daemon running
       # on the same host as this compose project.

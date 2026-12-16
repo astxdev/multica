@@ -13,6 +13,7 @@ export const extKeys = {
   runtimes: (wsId: string) => ["ext", wsId, "runtimes"] as const,
   skillVersions: (wsId: string) => ["ext", wsId, "skill-versions"] as const,
   skillPins: (wsId: string) => ["ext", wsId, "skill-pins"] as const,
+  agentCards: (wsId: string) => ["ext", wsId, "agent-cards"] as const,
   runs: (wsId: string) => ["ext", wsId, "runs"] as const,
   guardrailProfiles: (wsId: string) => ["ext", wsId, "guardrails", "profiles"] as const,
   guardrailAgents: (wsId: string) => ["ext", wsId, "guardrails", "agents"] as const,

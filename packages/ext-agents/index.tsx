@@ -12,7 +12,8 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Cpu, History, ShieldCheck } from "lucide-react";
+import { Activity, Cpu, History, ShieldCheck, Users } from "lucide-react";
+import { AgentCardsTab } from "./agent-cards-tab";
 import { RunsTab, SkillVersionsTab } from "./versions-tabs";
 import { GuardrailsTab } from "./guardrails-tab";
 import { extApi } from "./api";
@@ -52,6 +53,12 @@ export function useExtSettingsTabs(wsId: string) {
     }
     if (data?.versions === true) {
       tabs.push(
+        {
+          value: "ext-agent-cards",
+          label: "Equipe de agentes",
+          icon: Users,
+          content: <AgentCardsTab wsId={wsId} />,
+        },
         {
           value: "ext-skill-versions",
           label: "Versões de skills",

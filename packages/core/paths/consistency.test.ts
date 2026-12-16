@@ -30,6 +30,7 @@ describe("paths.workspace() shape", () => {
         "squads",
         "inbox",
         "myIssues",
+        "dailyTasks",
         "runtimes",
         "skills",
         "squads",

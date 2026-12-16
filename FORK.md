@@ -7,9 +7,9 @@ O que este fork (astx) acrescenta ao Multica e onde ele encosta no código do up
 | Caminho | Conteúdo |
 | --- | --- |
 | `server/internal/ext/` | Feature flags, catálogo de modelos, gateway LiteLLM, limite por runtime, API `/api/ext` |
-| `server/migrations/9001_*` a `9005_*` | Tabelas `ext_*` (migrations do fork começam em 9001) |
+| `server/migrations/9001_*` em diante | Tabelas `ext_*` (migrations do fork começam em 9001) |
 | `server/pkg/db/generated/ext_dbtx.go` | Expõe o `DBTX` do sqlc para o módulo `ext`. Arquivo próprio dentro de um diretório gerado |
-| `packages/ext-agents/` | Abas "Modelos e limites" e "Guardrails" nas Configurações do app web |
+| `packages/ext-agents/` | Abas "Modelos e limites", "Guardrails", "Equipe de agentes", "Versões de skills" e "Execuções" nas Configurações do app web |
 | `docker-compose.ext.yml`, `deploy/ext/` | LiteLLM e variáveis do fork para self-host |
 
 ## Pontos de ligação no upstream
@@ -23,7 +23,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/internal/handler/daemon.go` | No claim da task: modelo do gateway e argumentos dos guardrails |
 | `server/internal/handler/workspace.go` | Limpa as tabelas `ext_*` ao excluir o workspace |
 | `server/internal/handler/workspace_delete_manifest_test.go` | Classifica as tabelas `ext_*` no manifesto de exclusão |
-| `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim |
+| `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Método `extRequest` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
 | `apps/web/next.config.ts` | `@multica/ext-agents` em `transpilePackages` |
@@ -38,6 +38,7 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - `FF_EXT_MODEL_GATEWAY=true`: catálogo de modelos e modelo por agente
 - `FF_EXT_RUNTIME_LIMITS=true`: limite de execuções paralelas por runtime
 - `FF_EXT_GUARDRAILS=true`: perfis de guardrail, aprovação humana e teto de custo
+- `FF_EXT_VERSIONS=true`: ficha do agente, versões de skills e de agentes, histórico de execuções
 
 ## Ligar sem o LiteLLM
 

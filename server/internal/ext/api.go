@@ -66,6 +66,7 @@ func (a *API) Mount(r chi.Router, guards ...func(http.Handler) http.Handler) {
 		r.Get("/config", a.getConfig)
 		a.mountGuardrails(r)
 		a.mountVersions(r)
+		a.mountAgentCards(r)
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireFlag(FlagModelGateway))
 			r.Get("/models", a.listModels)

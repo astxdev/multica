@@ -93,4 +93,13 @@ func TestRecordTaskBumpsVersionOnlyOnChange(t *testing.T) {
 	if got := record("opus"); got != 3 {
 		t.Fatalf("instructions change: got v%d", got)
 	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM ext_agent_profile WHERE workspace_id = $1`, ws)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO ext_agent_profile (agent_id, workspace_id, output_schema) VALUES ($1, $2, '{"type":"object"}')`, agentID, ws); err != nil {
+		t.Fatal(err)
+	}
+	if got := record("opus"); got != 4 {
+		t.Fatalf("contract change: got v%d", got)
+	}
 }

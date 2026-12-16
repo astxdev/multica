@@ -13,9 +13,9 @@ import (
 // DeleteWorkspaceData removes every fork-owned row of a workspace. It runs in
 // the upstream workspace-deletion transaction.
 func DeleteWorkspaceData(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID) error {
-	for _, table := range []string{"ext_agent_model", "ext_model", "ext_runtime_limit",
+	for _, table := range []string{"daily_task", "ext_agent_model", "ext_model", "ext_runtime_limit",
 		"ext_agent_guardrail", "ext_guardrail_profile", "ext_workspace_policy", "ext_guardrail_event",
-		"ext_skill_version", "ext_agent_skill_pin", "ext_agent_version", "ext_task_agent_version"} {
+		"ext_skill_version", "ext_agent_skill_pin", "ext_agent_version", "ext_task_agent_version", "ext_agent_profile"} {
 		if _, err := qtx.ExtDB().Exec(ctx, "DELETE FROM "+table+" WHERE workspace_id = $1", workspaceID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)
 		}

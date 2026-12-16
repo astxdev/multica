@@ -72,6 +72,8 @@ type AgentSnapshot struct {
 	Model        string   `json:"model"`
 	Guardrails   Rules    `json:"guardrails"`
 	Skills       []string `json:"skills"`
+	// Card holds the fork-owned fields of the agent card (owner and contracts).
+	Card string `json:"card,omitempty"`
 }
 
 // RecordTask stores which version of the agent a claimed task runs with,
@@ -87,6 +89,12 @@ func (v *Versions) RecordTask(ctx context.Context, agent db.Agent, harness, mode
 		return err
 	}
 	snap.Guardrails = rules
+	err = v.DB.QueryRow(ctx, `
+		SELECT jsonb_build_object('owner', owner_user_id, 'input', input_schema, 'output', output_schema)::text
+		FROM ext_agent_profile WHERE agent_id = $1 AND workspace_id = $2`, agent.ID, agent.WorkspaceID).Scan(&snap.Card)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("versions: read agent card: %w", err)
+	}
 	rows, err := v.DB.Query(ctx, `
 		SELECT s.name || COALESCE(' v' || (
 			SELECT sv.version FROM ext_skill_version sv

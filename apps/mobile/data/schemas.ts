@@ -202,6 +202,8 @@ export const EMPTY_PROJECT: Project = {
   lead_id: null,
   start_date: null,
   due_date: null,
+  archived_at: null,
+  archived_by: null,
   created_at: "",
   updated_at: "",
   issue_count: 0,
@@ -725,6 +727,8 @@ export const EMPTY_ISSUE_FALLBACK: import("@multica/core/types").Issue = {
   due_date: null,
   metadata: {},
   properties: {},
+  archived_at: null,
+  archived_by: null,
   created_at: "",
   updated_at: "",
 };
