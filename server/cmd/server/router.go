@@ -244,6 +244,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.ModelGateway = ext.NewGateway(opts.FeatureFlags, ext.GatewayConfigFromEnv())
 	// FORK: per-agent guardrails (RF-09 to RF-12).
 	h.Guardrails = &ext.Guardrails{DB: pool, Flags: opts.FeatureFlags}
+	// FORK: published skill versions and agent versions (RF-16, RF-17, RF-22).
+	h.Versions = &ext.Versions{DB: pool, Flags: opts.FeatureFlags}
+	h.TaskService.SkillVersions = h.Versions
 	// FORK: per-runtime parallelism limit (RF-06).
 	h.TaskService.ClaimGuard = (&ext.RuntimeLimiter{Flags: opts.FeatureFlags}).Check
 	h.TaskService.Metrics = opts.BusinessMetrics

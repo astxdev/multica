@@ -53,6 +53,10 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"daemon_connection":                 workspaceDelete,
 	"daemon_token":                      workspaceDelete,
 	"ext_agent_guardrail":               workspaceDelete, // FORK
+	"ext_agent_skill_pin":               workspaceDelete, // FORK
+	"ext_agent_version":                 workspaceDelete, // FORK
+	"ext_skill_version":                 workspaceDelete, // FORK
+	"ext_task_agent_version":            workspaceDelete, // FORK
 	"ext_agent_model":                   workspaceDelete, // FORK
 	"ext_guardrail_event":               workspaceDelete, // FORK
 	"ext_guardrail_profile":             workspaceDelete, // FORK

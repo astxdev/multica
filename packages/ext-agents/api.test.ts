@@ -18,6 +18,7 @@ describe("ext api parsing", () => {
         model_gateway: false,
         runtime_limits: false,
         guardrails: false,
+      versions: false,
       });
     },
   );
@@ -27,6 +28,7 @@ describe("ext api parsing", () => {
       model_gateway: true,
       runtime_limits: false,
       guardrails: false,
+      versions: false,
     });
   });
 

@@ -14,6 +14,7 @@ const configSchema = z.object({
   runtime_limits: z.boolean(),
   // Absent on servers that predate the guardrails feature.
   guardrails: z.boolean().default(false),
+  versions: z.boolean().default(false),
 });
 
 const modelSchema = z.object({
@@ -55,7 +56,7 @@ export function parseExtConfig(data: unknown): ExtConfig {
   return parseWithFallback<ExtConfig>(
     data,
     configSchema,
-    { model_gateway: false, runtime_limits: false, guardrails: false },
+    { model_gateway: false, runtime_limits: false, guardrails: false, versions: false },
     { endpoint: "GET /api/ext/config" },
   );
 }

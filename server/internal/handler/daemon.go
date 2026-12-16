@@ -1825,6 +1825,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		} else {
 			resp.Agent.CustomArgs = args
 		}
+		// FORK: record which version of the agent this task runs with (RF-22).
+		if vErr := h.Versions.RecordTask(r.Context(), agent, runtime.Provider, resp.Agent.Model, task.ID); vErr != nil {
+			slog.Warn("daemon claim: record agent version", "task_id", uuidToString(task.ID), "error", vErr)
+		}
 		// System agents carry a product-owned instruction layer that ships with
 		// this binary instead of being copied into their row at creation. That
 		// is what makes it hot-updatable: editing the embedded file and

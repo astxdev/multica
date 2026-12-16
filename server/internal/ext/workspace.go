@@ -14,7 +14,8 @@ import (
 // the upstream workspace-deletion transaction.
 func DeleteWorkspaceData(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID) error {
 	for _, table := range []string{"ext_agent_model", "ext_model", "ext_runtime_limit",
-		"ext_agent_guardrail", "ext_guardrail_profile", "ext_workspace_policy", "ext_guardrail_event"} {
+		"ext_agent_guardrail", "ext_guardrail_profile", "ext_workspace_policy", "ext_guardrail_event",
+		"ext_skill_version", "ext_agent_skill_pin", "ext_agent_version", "ext_task_agent_version"} {
 		if _, err := qtx.ExtDB().Exec(ctx, "DELETE FROM "+table+" WHERE workspace_id = $1", workspaceID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)
 		}

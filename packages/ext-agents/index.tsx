@@ -12,7 +12,8 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cpu, ShieldCheck } from "lucide-react";
+import { Activity, Cpu, History, ShieldCheck } from "lucide-react";
+import { RunsTab, SkillVersionsTab } from "./versions-tabs";
 import { GuardrailsTab } from "./guardrails-tab";
 import { extApi } from "./api";
 import { extKeys } from "./keys";
@@ -48,6 +49,22 @@ export function useExtSettingsTabs(wsId: string) {
         icon: ShieldCheck,
         content: <GuardrailsTab wsId={wsId} />,
       });
+    }
+    if (data?.versions === true) {
+      tabs.push(
+        {
+          value: "ext-skill-versions",
+          label: "Versões de skills",
+          icon: History,
+          content: <SkillVersionsTab wsId={wsId} />,
+        },
+        {
+          value: "ext-runs",
+          label: "Execuções",
+          icon: Activity,
+          content: <RunsTab wsId={wsId} />,
+        },
+      );
     }
     return tabs;
   }, [data, wsId]);
