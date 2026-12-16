@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/ext" // FORK: runtime limit
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/realtime"
@@ -35,13 +36,15 @@ import (
 )
 
 type TaskService struct {
-	Queries   *db.Queries
-	TxStarter TxStarter
-	Hub       *realtime.Hub
-	Bus       *events.Bus
-	Analytics analytics.Client
-	Metrics   *obsmetrics.BusinessMetrics
-	Wakeup    TaskWakeupNotifier
+	// FORK: optional hook run inside the claim transaction (see internal/ext).
+	ClaimGuard func(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue) error
+	Queries    *db.Queries
+	TxStarter  TxStarter
+	Hub        *realtime.Hub
+	Bus        *events.Bus
+	Analytics  analytics.Client
+	Metrics    *obsmetrics.BusinessMetrics
+	Wakeup     TaskWakeupNotifier
 	// FeatureFlags is the server-side toggle router. Nil is valid and returns
 	// each call site's default.
 	FeatureFlags *featureflag.Service
@@ -2925,10 +2928,23 @@ func (s *TaskService) ClaimTask(ctx context.Context, agentID pgtype.UUID) (*db.A
 			reanchorMs = time.Since(t0).Milliseconds()
 		}
 
+		// FORK: per-runtime parallelism limit (RF-06). Must run in this
+		// transaction: the error rolls the dispatch back.
+		if s.ClaimGuard != nil {
+			if err := s.ClaimGuard(ctx, qtx, task); err != nil {
+				return err
+			}
+		}
+
 		claimedTask := task
 		claimed = &claimedTask
 		return nil
 	})
+	// FORK: a runtime at its limit is "nothing to claim", not a failure.
+	if errors.Is(err, ext.ErrRuntimeAtCapacity) {
+		outcome = "runtime_at_capacity"
+		return nil, nil
+	}
 	if err != nil {
 		if outcome == "unknown" {
 			outcome = "error_transaction"
