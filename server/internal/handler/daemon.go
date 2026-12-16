@@ -1794,6 +1794,26 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			RuntimeConfig:         runtimeConfig,
 			DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
 		}
+		// FORK: route agents bound to a catalog model through LiteLLM (RF-03).
+		// A binding that cannot be honored fails the task; it must never fall
+		// back to the daemon host's own credentials.
+		if override, gwErr := h.ModelGateway.Resolve(r.Context(), h.Queries, agent, runtime.Provider, task.ID); gwErr != nil {
+			slog.Error("daemon claim: model gateway", "task_id", uuidToString(task.ID), "error", gwErr)
+			if _, ferr := h.TaskService.FailTask(r.Context(), task.ID, gwErr.Error(), "", "", "agent_error", false, ""); ferr != nil {
+				slog.Error("daemon claim: fail task after model gateway error", "task_id", uuidToString(task.ID), "error", ferr)
+			}
+			return resp, deliveredCommentIDs, 0, 0, &claimBuildFailure{outcome: "error_model_gateway", status: http.StatusConflict, message: "model gateway unavailable for this task"}
+		} else if override != nil {
+			if resp.Agent.CustomEnv == nil {
+				resp.Agent.CustomEnv = make(map[string]string, len(override.Env))
+			}
+			for k, v := range override.Env {
+				resp.Agent.CustomEnv[k] = v
+			}
+			resp.Agent.Model = override.Model
+			resp.Agent.ThinkingLevel = ""
+			resp.Agent.ServiceTier = ""
+		}
 		// System agents carry a product-owned instruction layer that ships with
 		// this binary instead of being copied into their row at creation. That
 		// is what makes it hot-updatable: editing the embedded file and

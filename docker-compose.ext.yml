@@ -1,0 +1,71 @@
+# Fork overlay (astx): adds the LiteLLM model gateway and turns on the fork's
+# feature flags. Use it on top of the self-host files, building the images from
+# this checkout (the upstream images do not contain the fork's code):
+#
+#   docker compose -f docker-compose.selfhost.yml \
+#     -f docker-compose.selfhost.build.yml -f docker-compose.ext.yml up -d --build
+#
+# Required in .env: LITELLM_MASTER_KEY (must start with "sk-"), LITELLM_SALT_KEY
+# and LITELLM_DB_PASSWORD. See deploy/ext/env.example.
+
+services:
+  backend:
+    depends_on:
+      litellm:
+        condition: service_healthy
+    environment:
+      DO_NOT_TRACK: "1"
+      ANALYTICS_DISABLED: "true"
+      FF_EXT_MODEL_GATEWAY: ${FF_EXT_MODEL_GATEWAY:-true}
+      FF_EXT_RUNTIME_LIMITS: ${FF_EXT_RUNTIME_LIMITS:-true}
+      MULTICA_EXT_LITELLM_URL: http://litellm:4000
+      # How agent processes reach LiteLLM. The default fits a daemon running
+      # on the same host as this compose project.
+      MULTICA_EXT_LITELLM_AGENT_URL: ${MULTICA_EXT_LITELLM_AGENT_URL:-http://127.0.0.1:4000}
+      MULTICA_EXT_LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      MULTICA_EXT_LITELLM_TASK_BUDGET_USD: ${MULTICA_EXT_LITELLM_TASK_BUDGET_USD:-5}
+
+  litellm-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD:?set LITELLM_DB_PASSWORD in .env}
+    volumes:
+      - litellm_pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  litellm:
+    image: ${LITELLM_IMAGE:-docker.litellm.ai/berriai/litellm:main-stable}
+    command: ["--config", "/app/config.yaml"]
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
+    volumes:
+      - ${LITELLM_CONFIG_FILE:-./deploy/ext/litellm-config.yaml}:/app/config.yaml:ro
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?set LITELLM_SALT_KEY in .env}
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+      ANTHROPIC_API_KEY: ${LITELLM_ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${LITELLM_OPENROUTER_API_KEY:-}
+      DO_NOT_TRACK: "1"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')"
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 40s
+
+volumes:
+  litellm_pgdata:

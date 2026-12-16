@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cloudruntime"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/ext" // FORK
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
@@ -239,6 +240,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.Metrics = opts.BusinessMetrics
 	h.FeatureFlags = opts.FeatureFlags
 	h.TaskService.FeatureFlags = opts.FeatureFlags
+	// FORK: per-agent model gateway (RF-03).
+	h.ModelGateway = ext.NewGateway(opts.FeatureFlags, ext.GatewayConfigFromEnv())
+	// FORK: per-runtime parallelism limit (RF-06).
+	h.TaskService.ClaimGuard = (&ext.RuntimeLimiter{Flags: opts.FeatureFlags}).Check
 	h.TaskService.Metrics = opts.BusinessMetrics
 	h.IssueService.Metrics = opts.BusinessMetrics
 	if opts.BusinessMetrics != nil {
@@ -1550,6 +1555,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
 			})
+
+			// FORK: model catalog and runtime limits, human owners/admins only.
+			(&ext.API{DB: pool, Flags: opts.FeatureFlags}).Mount(r,
+				middleware.RequireWorkspaceRole(queries, "owner", "admin"),
+				handler.RequireHumanActor,
+			)
 
 			// Agents
 			r.Route("/api/agents", func(r chi.Router) {

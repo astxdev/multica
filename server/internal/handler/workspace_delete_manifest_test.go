@@ -52,6 +52,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"contact_sales_inquiry":             workspaceDeleteKeep,
 	"daemon_connection":                 workspaceDelete,
 	"daemon_token":                      workspaceDelete,
+	"ext_agent_model":                   workspaceDelete, // FORK
+	"ext_model":                         workspaceDelete, // FORK
+	"ext_runtime_limit":                 workspaceDelete, // FORK
 	"feedback":                          workspaceDeleteDetach,
 	"github_installation":               workspaceDelete,
 	"github_pending_check_suite":        workspaceDelete,

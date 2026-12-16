@@ -40,7 +40,8 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
 
 const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
-  transpilePackages: ["@multica/core", "@multica/ui", "@multica/views"],
+  // FORK: @multica/ext-agents holds the fork's UI.
+  transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ext-agents"],
   ...(allowedDevOrigins && allowedDevOrigins.length > 0
     ? { allowedDevOrigins }
     : {}),

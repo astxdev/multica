@@ -1,0 +1,19 @@
+# Models exposed by the gateway. `model_name` is the "ID no gateway" used in
+# Settings > Modelos e limites. Provider keys come from the environment.
+model_list:
+  - model_name: claude-sonnet
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: glm
+    litellm_params:
+      model: openrouter/z-ai/glm-4.6
+      api_key: os.environ/OPENROUTER_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+
+litellm_settings:
+  # Claude Code sends parameters that some non-Anthropic providers reject.
+  drop_params: true
