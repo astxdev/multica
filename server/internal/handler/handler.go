@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cloudruntime"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/ext" // FORK
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	composio "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
@@ -153,6 +154,8 @@ type DaemonPendingWorkNotifier interface {
 }
 
 type Handler struct {
+	// FORK: optional per-agent model gateway (see internal/ext). Nil = upstream behavior.
+	ModelGateway           *ext.Gateway
 	Queries                *db.Queries
 	DB                     dbExecutor
 	TxStarter              txStarter
