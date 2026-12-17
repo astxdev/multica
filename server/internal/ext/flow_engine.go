@@ -45,6 +45,9 @@ type FlowEngine struct {
 	TaskOutcome func(ctx context.Context, issueID, agentID pgtype.UUID) (TaskOutcome, error)
 	// NextRun computes the next fire time of a cron expression.
 	NextRun func(cron, timezone string) (time.Time, error)
+	// CancelTask stops one agent task, including a run in progress on a daemon.
+	// Injected by the router, like CreateIssue.
+	CancelTask func(ctx context.Context, taskID pgtype.UUID) error
 }
 
 // Run ticks the executor until ctx is cancelled.
@@ -79,6 +82,94 @@ func (e *FlowEngine) Tick(ctx context.Context) error {
 	for _, id := range ids {
 		if err := e.Advance(ctx, id); err != nil {
 			slog.Error("flows: advance failed", "run_id", util.UUIDToString(id), "error", err)
+		}
+	}
+	rows, err = e.Pool.Query(ctx, `
+		SELECT DISTINCT r.id FROM ext_flow_run r
+		JOIN ext_flow_node_run n ON n.run_id = r.id
+		WHERE r.status = 'cancelled' AND n.status IN ('running', 'waiting_approval')
+		LIMIT 100`)
+	if err != nil {
+		return fmt.Errorf("list cancelled runs: %w", err)
+	}
+	ids, err = pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+	if err != nil {
+		return fmt.Errorf("read cancelled runs: %w", err)
+	}
+	for _, id := range ids {
+		if err := e.stopCancelledRun(ctx, id); err != nil {
+			slog.Error("flows: stopping cancelled run failed", "run_id", util.UUIDToString(id), "error", err)
+		}
+	}
+	return nil
+}
+
+// stopCancelledRun cancels the agent tasks of a cancelled run and then settles
+// its open steps. It runs from the tick rather than from the HTTP handler so
+// that a failed attempt, a restart, or an issue that was still being created
+// when the user clicked cancel are all picked up again.
+func (e *FlowEngine) stopCancelledRun(ctx context.Context, runID pgtype.UUID) error {
+	rows, err := e.Pool.Query(ctx, `
+		SELECT n.id, n.issue_id, n.started_at < now() - interval '1 minute'
+		FROM ext_flow_node_run n JOIN ext_flow_run r ON r.id = n.run_id
+		WHERE r.id = $1 AND r.status = 'cancelled' AND n.status IN ('running', 'waiting_approval')`, runID)
+	if err != nil {
+		return fmt.Errorf("list open steps: %w", err)
+	}
+	type step struct {
+		ID, IssueID pgtype.UUID
+		Stale       bool
+	}
+	steps, err := pgx.CollectRows(rows, pgx.RowToStructByPos[step])
+	if err != nil {
+		return fmt.Errorf("read open steps: %w", err)
+	}
+	for _, s := range steps {
+		issueID := s.IssueID
+		if !issueID.Valid {
+			// The issue may still be on its way; give startAgent time to link it.
+			if !s.Stale {
+				continue
+			}
+			// Past that, the server may have died between creating and linking.
+			err := e.Pool.QueryRow(ctx, `
+				SELECT i.id FROM issue i JOIN ext_flow_node_run n ON n.workspace_id = i.workspace_id
+				WHERE n.id = $1 AND i.description LIKE '%flow-step:' || n.id::text || '%' LIMIT 1`, s.ID).Scan(&issueID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("find step issue: %w", err)
+			}
+		}
+		if issueID.Valid {
+			if err := e.cancelIssueTasks(ctx, issueID); err != nil {
+				return err
+			}
+		}
+		if _, err := e.Pool.Exec(ctx, `
+			UPDATE ext_flow_node_run SET status = 'failed', error = 'execução cancelada', completed_at = now()
+			WHERE id = $1 AND status IN ('running', 'waiting_approval')`, s.ID); err != nil {
+			return fmt.Errorf("settle step: %w", err)
+		}
+	}
+	return nil
+}
+
+func (e *FlowEngine) cancelIssueTasks(ctx context.Context, issueID pgtype.UUID) error {
+	rows, err := e.Pool.Query(ctx, `
+		SELECT id FROM agent_task_queue
+		WHERE issue_id = $1 AND status NOT IN ('completed', 'failed', 'cancelled')`, issueID)
+	if err != nil {
+		return fmt.Errorf("list step tasks: %w", err)
+	}
+	tasks, err := pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+	if err != nil {
+		return fmt.Errorf("read step tasks: %w", err)
+	}
+	if len(tasks) > 0 && e.CancelTask == nil {
+		return errors.New("no task canceller configured")
+	}
+	for _, id := range tasks {
+		if err := e.CancelTask(ctx, id); err != nil {
+			return fmt.Errorf("cancel task %s: %w", util.UUIDToString(id), err)
 		}
 	}
 	return nil

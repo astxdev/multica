@@ -5,6 +5,7 @@ package ext
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -200,5 +201,119 @@ func TestFlowFailsWithTheTaskError(t *testing.T) {
 	h.outcome = TaskOutcome{Status: "failed", Error: "provider exploded"}
 	if status, _ := h.step(1); status != "failed" {
 		t.Fatalf("expected failure, got %s", status)
+	}
+}
+
+// seedTask gives the run's agent step an issue with one task in the given status.
+func (h *flowHarness) seedTask(issue pgtype.UUID, status string) pgtype.UUID {
+	h.t.Helper()
+	ctx := context.Background()
+	task := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_task_queue (id, agent_id, runtime_id, issue_id, status) VALUES ($1, $2, $3, $4, $5)`, task, uuid.New(), uuid.New(), issue, status); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() {
+		pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+		if err == nil {
+			_, _ = pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, task)
+			pool.Close()
+		}
+	})
+	return task
+}
+
+func (h *flowHarness) stepIssue() pgtype.UUID {
+	h.t.Helper()
+	var issue pgtype.UUID
+	if err := h.pool.QueryRow(context.Background(), `SELECT issue_id FROM ext_flow_node_run WHERE run_id = $1 AND node_id = 'resumo'`, h.run).Scan(&issue); err != nil {
+		h.t.Fatal(err)
+	}
+	return issue
+}
+
+func (h *flowHarness) cancelRun() {
+	h.t.Helper()
+	if _, err := h.pool.Exec(context.Background(), `UPDATE ext_flow_run SET status = 'cancelled', completed_at = now() WHERE id = $1`, h.run); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *flowHarness) sweep(cancel func(context.Context, pgtype.UUID) error) error {
+	e := h.engine()
+	e.CancelTask = cancel
+	return e.stopCancelledRun(context.Background(), h.run)
+}
+
+func TestFlowCancelStopsTheAgentTask(t *testing.T) {
+	h := newFlowHarness(t)
+	h.step(2)
+	issue := h.stepIssue()
+	running, done := h.seedTask(issue, "running"), h.seedTask(issue, "completed")
+	var got []pgtype.UUID
+	cancel := func(_ context.Context, id pgtype.UUID) error { got = append(got, id); return nil }
+
+	if err := h.sweep(cancel); err != nil || len(got) != 0 {
+		t.Fatalf("a run that was not cancelled must be left alone: %v, %v", got, err)
+	}
+	h.cancelRun()
+	if err := h.sweep(cancel); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != running || got[0] == done {
+		t.Fatalf("want only the running task cancelled, got %v", got)
+	}
+	// The step is settled, so a task someone starts on the issue later is theirs.
+	h.seedTask(issue, "queued")
+	if err := h.sweep(cancel); err != nil || len(got) != 1 {
+		t.Fatalf("a settled step must not be swept again: %v, %v", got, err)
+	}
+}
+
+func TestFlowCancelIsRetriedWhenTheTaskCannotBeStopped(t *testing.T) {
+	h := newFlowHarness(t)
+	h.step(2)
+	h.seedTask(h.stepIssue(), "running")
+	h.cancelRun()
+	if err := h.sweep(func(context.Context, pgtype.UUID) error { return errors.New("db down") }); err == nil {
+		t.Fatal("expected the failure to be reported")
+	}
+	calls := 0
+	if err := h.sweep(func(context.Context, pgtype.UUID) error { calls++; return nil }); err != nil || calls != 1 {
+		t.Fatalf("expected a second attempt, got %d calls, %v", calls, err)
+	}
+}
+
+func TestFlowCancelWaitsForAnIssueStillBeingCreated(t *testing.T) {
+	h := newFlowHarness(t)
+	h.step(2)
+	issue := h.stepIssue()
+	ctx := context.Background()
+	if _, err := h.pool.Exec(ctx, `UPDATE ext_flow_node_run SET issue_id = NULL WHERE run_id = $1 AND node_id = 'resumo'`, h.run); err != nil {
+		t.Fatal(err)
+	}
+	h.cancelRun()
+	calls := 0
+	cancel := func(context.Context, pgtype.UUID) error { calls++; return nil }
+	if err := h.sweep(cancel); err != nil || calls != 0 {
+		t.Fatalf("nothing to stop yet: %d calls, %v", calls, err)
+	}
+	// The executor links the issue after the cancellation landed.
+	if _, err := h.pool.Exec(ctx, `UPDATE ext_flow_node_run SET issue_id = $2 WHERE run_id = $1 AND node_id = 'resumo'`, h.run, issue); err != nil {
+		t.Fatal(err)
+	}
+	h.seedTask(issue, "queued")
+	if err := h.sweep(cancel); err != nil || calls != 1 {
+		t.Fatalf("the late task must be stopped: %d calls, %v", calls, err)
 	}
 }

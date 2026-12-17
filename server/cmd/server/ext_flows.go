@@ -17,13 +17,17 @@ import (
 
 // startFlowEngine starts the flow executor for the lifetime of the process.
 // It does nothing while the ext_flows flag is off.
-func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *service.IssueService) {
-	if pool == nil || flags == nil || issues == nil || !flags.IsEnabled(context.Background(), ext.FlagFlows, false) {
+func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *service.IssueService, tasks *service.TaskService) {
+	if pool == nil || flags == nil || issues == nil || tasks == nil || !flags.IsEnabled(context.Background(), ext.FlagFlows, false) {
 		return
 	}
 	engine := &ext.FlowEngine{
 		Pool:    pool,
 		NextRun: service.ComputeNextRun,
+		CancelTask: func(ctx context.Context, taskID pgtype.UUID) error {
+			_, err := tasks.CancelTask(ctx, taskID)
+			return err
+		},
 		CreateIssue: func(ctx context.Context, in ext.AgentIssue) (pgtype.UUID, error) {
 			res, err := issues.Create(ctx, service.IssueCreateParams{
 				WorkspaceID:    in.WorkspaceID,
