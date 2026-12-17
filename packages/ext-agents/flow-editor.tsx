@@ -33,6 +33,8 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
   contractWarnings,
   flowsApi,
+  renameInNode,
+  toNodeId,
   type FlowAgent,
   type FlowDetail,
   type FlowGraph,
@@ -111,9 +113,37 @@ const toEdges = (graph: FlowGraph): Edge[] =>
 const FIELD = "block space-y-1";
 const LABEL = "text-caption text-muted-foreground";
 
+/** Editable node id; commits on Enter, on blur or through the button. */
+function NodeNameField(props: { id: string; onRename: (to: string) => boolean }) {
+  const [value, setValue] = useState(props.id);
+  const commit = () => {
+    const to = toNodeId(value);
+    if (to === props.id || !props.onRename(to)) setValue(props.id);
+  };
+  return (
+    <form
+      className={FIELD}
+      onSubmit={(e) => {
+        e.preventDefault();
+        commit();
+      }}
+    >
+      <label className={FIELD}>
+        <span className={LABEL}>Nome do nó</span>
+        <Input value={value} maxLength={64} onChange={(e) => setValue(e.target.value)} onBlur={commit} />
+      </label>
+      {value !== props.id && <Button size="sm" type="submit" variant="outline">Renomear</Button>}
+      <span className={`block ${LABEL}`}>
+        Letras minúsculas, números, _ e -. As referências a este nó são atualizadas junto.
+      </span>
+    </form>
+  );
+}
+
 function NodePanel(props: {
   step: FlowNode;
   agents: FlowAgent[];
+  onRename: (to: string) => boolean;
   onChange: (patch: Partial<FlowNode>) => void;
   onDelete: () => void;
 }) {
@@ -126,8 +156,8 @@ function NodePanel(props: {
     <div className="space-y-4">
       <div>
         <p className={LABEL}>{TYPE_LABELS[step.type] ?? step.type}</p>
-        <p className="text-body font-semibold">{step.id}</p>
       </div>
+      <NodeNameField id={step.id} onRename={props.onRename} />
       {step.type === "agent" && (
         <label className={FIELD}>
           <span className={LABEL}>Agente</span>
@@ -303,6 +333,33 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   };
   const patchNode = (id: string, patch: Partial<FlowNode>) =>
     setNodes((all) => all.map((n) => (n.id === id ? { ...n, data: { step: { ...n.data.step, ...patch } } } : n)));
+  // The id is also the node's visible name, so a rename has to carry over to
+  // edges and to the references other nodes hold. Returns false when rejected.
+  const renameNode = (from: string, to: string): boolean => {
+    if (!to) {
+      toast.error("O nome do nó não pode ficar vazio");
+      return false;
+    }
+    if (nodes.some((n) => n.id === to)) {
+      toast.error(`Já existe um nó chamado "${to}"`);
+      return false;
+    }
+    setNodes((all) =>
+      all.map((n) => {
+        const step = renameInNode(n.data.step, from, to);
+        return { ...n, id: step.id, data: { step } };
+      }),
+    );
+    setEdges((all) =>
+      all.map((e) => {
+        if (e.source !== from && e.target !== from) return e;
+        const source = e.source === from ? to : e.source;
+        const target = e.target === from ? to : e.target;
+        return { ...e, id: `${source}:${e.sourceHandle ?? ""}:${target}`, source, target };
+      }),
+    );
+    return true;
+  };
   const deleteNode = (id: string) => {
     setNodes((all) => all.filter((n) => n.id !== id));
     setEdges((all) => all.filter((e) => e.source !== id && e.target !== id));
@@ -370,6 +427,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               key={selected.id}
               step={selected.data.step}
               agents={agents}
+              onRename={(to) => renameNode(selected.id, to)}
               onChange={(patch) => patchNode(selected.id, patch)}
               onDelete={() => deleteNode(selected.id)}
             />

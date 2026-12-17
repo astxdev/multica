@@ -6,7 +6,7 @@
  * Layer: web (fork package)
  */
 import { describe, expect, it } from "vitest";
-import { contractWarnings, parseFlowDetail, parseFlowRun, parseFlowRuns, parseFlows } from "./flows-api";
+import { contractWarnings, parseFlowDetail, parseFlowRun, parseFlowRuns, parseFlows, renameInNode, toNodeId } from "./flows-api";
 
 describe("flow parsers", () => {
   it.each([null, "x", [{ name: "sem id" }]])("fall back on %j", (data) => {
@@ -74,5 +74,43 @@ describe("contractWarnings", () => {
   it("is quiet when the target has no contract", () => {
     const loose = agents({}).map((a) => ({ ...a, input_schema: null }));
     expect(contractWarnings(graph, loose)).toEqual([]);
+  });
+});
+
+describe("node rename", () => {
+  const position = { x: 0, y: 0 };
+
+  it.each([
+    ["Pesquisa de Mercado", "pesquisa_de_mercado"],
+    ["  Revisão! ", "revisao"],
+    ["!!!", ""],
+  ])("turns %j into %j", (typed, id) => {
+    expect(toNodeId(typed)).toBe(id);
+  });
+
+  it("renames the node itself", () => {
+    expect(renameInNode({ id: "agent_1", type: "agent", position }, "agent_1", "pesquisa").id).toBe("pesquisa");
+  });
+
+  it("rewrites only the references to the renamed node", () => {
+    const node = renameInNode(
+      {
+        id: "out",
+        type: "output",
+        position,
+        prompt: "{{nos.agent_1.saida.texto}} {{ nos.agent_1 }} {{nos.agent_10.saida.texto}} {{entrada.agent_1}} agent_1",
+      },
+      "agent_1",
+      "pesquisa",
+    );
+    expect(node.id).toBe("out");
+    expect(node.prompt).toBe(
+      "{{nos.pesquisa.saida.texto}} {{ nos.pesquisa }} {{nos.agent_10.saida.texto}} {{entrada.agent_1}} agent_1",
+    );
+  });
+
+  it("rewrites a condition field", () => {
+    const node = { id: "c", type: "condition", position, field: "nos.agent_1.saida.nota" };
+    expect(renameInNode(node, "agent_1", "pesquisa").field).toBe("nos.pesquisa.saida.nota");
   });
 });

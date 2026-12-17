@@ -115,6 +115,48 @@ export function parseFlowRun(data: unknown): FlowRunDetail | null {
   return parseWithFallback<FlowRunDetail | null>(data, runDetailSchema, null, { endpoint: "GET /api/ext/flow-runs/:id" });
 }
 
+/**
+ * Turns free text into a valid node id (same alphabet the server accepts on publish).
+ *
+ * @param value - What the user typed, e.g. "Pesquisa de Mercado"
+ * @returns A slug such as "pesquisa_de_mercado"; empty when nothing usable is left
+ */
+export function toNodeId(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "_")
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 64);
+}
+
+/**
+ * Applies a node rename to one node: its own id and every reference it holds
+ * to the renamed node ({{nos.<id>...}} in the prompt, nos.<id>... in a condition field).
+ *
+ * @param node - Any node of the flow, including the renamed one
+ * @param from - Current id of the renamed node
+ * @param to - New id of the renamed node
+ * @returns A copy of the node with id and references updated
+ */
+export function renameInNode(node: FlowNode, from: string, to: string): FlowNode {
+  const path = (value: string) => {
+    const [root, id, ...rest] = value.split(".");
+    return root?.trim() === "nos" && id?.trim() === from ? [root, to, ...rest].join(".") : value;
+  };
+  return {
+    ...node,
+    id: node.id === from ? to : node.id,
+    prompt: node.prompt?.replace(
+      /\{\{(\s*)([^{}\s]+)(\s*)\}\}/g,
+      (_match, before: string, ref: string, after: string) => `{{${before}${path(ref)}${after}}}`,
+    ),
+    field: node.field === undefined ? undefined : path(node.field),
+  };
+}
+
 function keysOf(value: unknown): string[] {
   const parsed = z.record(z.string(), z.unknown()).safeParse(value);
   return parsed.success ? Object.keys(parsed.data) : [];
