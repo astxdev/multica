@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Bot,
@@ -242,6 +242,8 @@ export interface AgentsPageProps {
   localDaemonId?: string | null;
   localMachineName?: string | null;
   hasLocalMachine?: boolean;
+  // FORK: slot for extra header actions (packages/ext-agents' .zip import).
+  headerExtra?: ReactNode;
 }
 
 // ---------------------------------------------------------------------------
@@ -251,9 +253,11 @@ export interface AgentsPageProps {
 function PageHeaderBar({
   totalCount,
   onCreate,
+  extra,
 }: {
   totalCount: number;
   onCreate: () => void;
+  extra?: ReactNode;
 }) {
   const { t } = useT("agents");
   return (
@@ -267,11 +271,14 @@ function PageHeaderBar({
         label: t(($) => $.page.learn_more),
       }}
       actions={
-        <CollectionPageHeaderAction
-          icon={Plus}
-          label={t(($) => $.page.new_agent)}
-          onClick={onCreate}
-        />
+        <>
+          {extra}
+          <CollectionPageHeaderAction
+            icon={Plus}
+            label={t(($) => $.page.new_agent)}
+            onClick={onCreate}
+          />
+        </>
       }
     />
   );
@@ -766,7 +773,7 @@ function LoadingSkeleton() {
 // Page
 // ---------------------------------------------------------------------------
 
-export function AgentsPage(_props: AgentsPageProps = {}) {
+export function AgentsPage({ headerExtra }: AgentsPageProps = {}) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
@@ -1035,6 +1042,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     // not viewport-centered).
     <div className="relative flex flex-1 min-h-0 flex-col">
       <PageHeaderBar
+        extra={headerExtra}
         totalCount={totalCount}
         onCreate={() => navigation.push(paths.newAgent())}
       />

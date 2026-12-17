@@ -19,11 +19,26 @@ type ExportAgentsRequest struct {
 	AgentIDs []string `json:"agent_ids"`
 }
 
+// agentExportMarkdown renders an agent as AGENT.md: a frontmatter header with
+// the portable fields, followed by the instructions. Secrets (env, MCP config)
+// are deliberately not part of it. JSON strings are valid YAML double-quoted
+// scalars, so json.Marshal does the escaping.
+func agentExportMarkdown(name, description, model, instructions string) string {
+	quote := func(value string) string {
+		raw, _ := json.Marshal(value) // marshalling a string cannot fail
+		return string(raw)
+	}
+	header := "---\nname: " + quote(name) + "\ndescription: " + quote(description) + "\n"
+	if model != "" {
+		header += "model: " + quote(model) + "\n"
+	}
+	return header + "---\n\n" + instructions
+}
+
 // ExportAgents handles POST /api/agents/export: bundles the requested
-// workspace agents' owner-written instructions into a single zip, one
-// folder per agent (INSTRUCTIONS.md). System agents (e.g. Mika) only
-// export their workspace-notes half — SystemInstructions is product-owned
-// and never leaves the server binary.
+// workspace agents into a single zip, one folder per agent (AGENT.md with
+// name, description, model and the owner-written instructions). System agents
+// (kind != "user", e.g. Mika) are skipped.
 //
 // An id that doesn't parse, doesn't exist, belongs to another workspace, or
 // that the requester cannot access (private-agent gate, same as GetAgent)
@@ -72,7 +87,7 @@ func (h *Handler) ExportAgents(w http.ResponseWriter, r *http.Request) {
 		}
 
 		folder := uniqueArchiveFolderName(usedFolderNames, agent.Name)
-		if err := writeZipTextEntry(zw, folder+"/INSTRUCTIONS.md", agent.Instructions); err != nil {
+		if err := writeZipTextEntry(zw, folder+"/AGENT.md", agentExportMarkdown(agent.Name, agent.Description, agent.Model.String, agent.Instructions)); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to build export archive")
 			return
 		}
