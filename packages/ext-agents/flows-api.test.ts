@@ -5,8 +5,11 @@
  * Responsibility: guards the UI against response drift and covers RF-27
  * Layer: web (fork package)
  */
-import { describe, expect, it } from "vitest";
-import { contractWarnings, parseFlowDetail, parseFlowRun, parseFlowRuns, parseFlows, renameInNode, toNodeId } from "./flows-api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { contractWarnings, flowsApi, parseFlowDetail, parseFlowRun, parseFlowRuns, parseFlows, renameInNode, toNodeId } from "./flows-api";
+
+const request = vi.hoisted(() => vi.fn<(path: string, init?: unknown) => Promise<unknown>>());
+vi.mock("@multica/core/api", () => ({ api: { extRequest: request } }));
 
 describe("flow parsers", () => {
   it.each([null, "x", [{ name: "sem id" }]])("fall back on %j", (data) => {
@@ -112,5 +115,38 @@ describe("node rename", () => {
   it("rewrites a condition field", () => {
     const node = { id: "c", type: "condition", position, field: "nos.agent_1.saida.nota" };
     expect(renameInNode(node, "agent_1", "pesquisa").field).toBe("nos.pesquisa.saida.nota");
+  });
+});
+
+describe("flowsApi.duplicate", () => {
+  const draft = {
+    nodes: [{ id: "inicio", type: "trigger", position: { x: 0, y: 0 } }],
+    edges: [],
+  };
+  const flow = { id: "origem", name: "SEO", draft, service: null };
+
+  afterEach(() => request.mockReset());
+
+  it("creates a new flow and saves the original draft into it", async () => {
+    request.mockResolvedValueOnce({ id: "copia" }).mockResolvedValue(undefined);
+    await expect(flowsApi.duplicate(flow)).resolves.toBe("copia");
+    expect(request.mock.calls).toEqual([
+      ["/flows", { method: "POST", body: { name: "SEO (cópia)" } }],
+      ["/flows/copia", { method: "PUT", body: { name: "SEO (cópia)", draft } }],
+    ]);
+  });
+
+  it("removes the copy when the draft cannot be saved", async () => {
+    request
+      .mockResolvedValueOnce({ id: "copia" })
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValue(undefined);
+    await expect(flowsApi.duplicate(flow)).rejects.toThrow("boom");
+    expect(request).toHaveBeenLastCalledWith("/flows/copia", { method: "DELETE", body: undefined });
+  });
+
+  it.each([null, {}, { id: 1 }])("rejects a malformed create response: %j", async (response) => {
+    request.mockResolvedValue(response);
+    await expect(flowsApi.duplicate(flow)).rejects.toThrow(/não devolveu/);
   });
 });

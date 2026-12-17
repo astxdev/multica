@@ -222,6 +222,28 @@ export const flowsApi = {
   create: (name: string) => send("/flows", "POST", { name }),
   save: (id: string, name: string, draft: FlowGraph) => send(`/flows/${id}`, "PUT", { name, draft }),
   remove: (id: string) => send(`/flows/${id}`, "DELETE"),
+  /**
+   * Copies a flow's draft into a new flow. Triggers, published versions and
+   * runs stay with the original.
+   *
+   * @returns The id of the copy
+   * @throws {Error} When the copy cannot be created; a half-made copy is removed
+   */
+  duplicate: async (flow: Flow): Promise<string> => {
+    const created = z.object({ id: z.string() }).safeParse(
+      await api.extRequest("/flows", { method: "POST", body: { name: `${flow.name} (cópia)` } }),
+    );
+    if (!created.success) throw new Error("O servidor não devolveu o fluxo criado");
+    const { id } = created.data;
+    try {
+      await send(`/flows/${id}`, "PUT", { name: `${flow.name} (cópia)`, draft: flow.draft });
+    } catch (error) {
+      // Best effort: the original failure is the one worth reporting.
+      await send(`/flows/${id}`, "DELETE").catch(() => undefined);
+      throw error;
+    }
+    return id;
+  },
   publish: (id: string) => send(`/flows/${id}/publish`, "POST"),
   service: (id: string, input: { active: boolean; cron: string; timezone: string }) =>
     send(`/flows/${id}/service`, "PUT", input),

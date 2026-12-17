@@ -2,7 +2,7 @@
  * @file flows-tab.tsx
  * @description Settings tab that lists the workspace's flows and opens the editor.
  *
- * Responsibility: create, open and delete flows (RF-24, RF-29). Copy is pt-BR.
+ * Responsibility: create, open, duplicate and delete flows (RF-24, RF-29). Copy is pt-BR.
  * Layer: web (fork package)
  */
 "use client";
@@ -13,7 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { FlowEditor } from "./flow-editor";
-import { flowsApi } from "./flows-api";
+import { flowsApi, type Flow } from "./flows-api";
 import { extKeys } from "./keys";
 import { Empty, Section, useExtMutation } from "./shared";
 
@@ -29,6 +29,8 @@ export function FlowsTab({ wsId }: { wsId: string }) {
   const flows = useQuery({ queryKey: extKeys.flows(wsId), queryFn: flowsApi.list });
   const create = useExtMutation(wsId, flowsApi.create);
   const remove = useExtMutation(wsId, flowsApi.remove);
+  // Opens the copy right away: the next thing the user does is adapt it.
+  const duplicate = useExtMutation(wsId, async (flow: Flow) => setOpenId(await flowsApi.duplicate(flow)));
   return (
     <div className="space-y-8">
       <h2 className="text-title-lg font-semibold tracking-tight">Fluxos</h2>
@@ -46,6 +48,7 @@ export function FlowsTab({ wsId }: { wsId: string }) {
               </p>
             </div>
             <Button size="sm" variant="outline" onClick={() => setOpenId(flow.id)}>Abrir</Button>
+            <Button size="sm" variant="outline" disabled={duplicate.isPending} onClick={() => duplicate.mutate(flow)}>Duplicar</Button>
             {confirmId === flow.id ? (
               <Button size="sm" variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(flow.id)}>Confirmar exclusão</Button>
             ) : (
