@@ -188,9 +188,9 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	var current, flowName string
 	var input, graphRaw []byte
 	err = tx.QueryRow(ctx, `
-		SELECT r.workspace_id, r.created_by, r.current_node, r.input, v.graph, f.name
+		SELECT r.workspace_id, r.created_by, r.current_node, r.input, COALESCE(r.graph, v.graph), f.name
 		FROM ext_flow_run r
-		JOIN ext_flow_version v ON v.id = r.version_id
+		LEFT JOIN ext_flow_version v ON v.id = r.version_id
 		JOIN ext_flow f ON f.id = r.flow_id
 		WHERE r.id = $1 AND r.status = 'running'
 		FOR UPDATE OF r SKIP LOCKED`, runID).Scan(&ws, &createdBy, &current, &input, &graphRaw, &flowName)
@@ -391,7 +391,13 @@ func (e *FlowEngine) complete(ctx context.Context, tx pgx.Tx, runID, nodeRunID p
 	if _, err := tx.Exec(ctx, `UPDATE ext_flow_node_run SET status = 'completed', output = $2, completed_at = now() WHERE id = $1`, nodeRunID, raw); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE ext_flow_run SET current_node = $2 WHERE id = $1`, runID, next); err != nil {
+	// Only test runs carry their own graph. They end at a dead end, since a
+	// draft may be unfinished, and pause between nodes while in step mode.
+	if _, err := tx.Exec(ctx, `
+		UPDATE ext_flow_run SET current_node = $2,
+		  status = CASE WHEN graph IS NULL THEN status WHEN $2 = '' THEN 'completed' WHEN step_mode THEN 'paused' ELSE status END,
+		  completed_at = CASE WHEN graph IS NOT NULL AND $2 = '' THEN now() END
+		WHERE id = $1`, runID, next); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

@@ -150,3 +150,24 @@ describe("flowsApi.duplicate", () => {
     await expect(flowsApi.duplicate(flow)).rejects.toThrow(/não devolveu/);
   });
 });
+
+describe("test runs", () => {
+  const graph = { nodes: [], edges: [] };
+  afterEach(() => request.mockReset());
+
+  it("returns the id of the started test", async () => {
+    request.mockResolvedValue({ id: "t1" });
+    await expect(flowsApi.startTest("f1", { tema: "x" }, graph)).resolves.toBe("t1");
+    expect(request).toHaveBeenCalledWith("/flows/f1/test-runs", { method: "POST", body: { input: { tema: "x" }, graph } });
+  });
+
+  it.each([null, {}, { id: 3 }])("rejects a malformed start response: %j", async (response) => {
+    request.mockResolvedValue(response);
+    await expect(flowsApi.startTest("f1", {}, graph)).rejects.toThrow(/não devolveu/);
+  });
+
+  it("reads current_node and tolerates a server that does not send it", () => {
+    expect(parseFlowRun({ id: "r", status: "paused", current_node: "copy" })?.current_node).toBe("copy");
+    expect(parseFlowRun({ id: "r", status: "running" })?.current_node).toBe("");
+  });
+});
