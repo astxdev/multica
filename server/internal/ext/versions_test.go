@@ -4,6 +4,8 @@ package ext_test
 
 import (
 	"context"
+	"errors"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -32,8 +34,8 @@ func TestResolveSkillPrefersPinThenLatest(t *testing.T) {
 		return snap
 	}
 
-	if resolve(agent) != nil {
-		t.Fatal("a never-published skill must use the live row")
+	if snap, err := v.ResolveSkill(ctx, id(agent), id(skill)); !errors.Is(err, ext.ErrSkillUnpublished) || snap != nil {
+		t.Fatalf("a never-published skill must not be delivered, got %+v, %v", snap, err)
 	}
 	v1 := uuid.New()
 	if _, err := pool.Exec(ctx, `INSERT INTO ext_skill_version (id, workspace_id, skill_id, version, description, content, files)
@@ -101,5 +103,45 @@ func TestRecordTaskBumpsVersionOnlyOnChange(t *testing.T) {
 	}
 	if got := record("opus"); got != 4 {
 		t.Fatalf("contract change: got v%d", got)
+	}
+}
+
+// Skills that were already being delivered when RF-16 started to be enforced
+// must keep reaching their agents, so the migration publishes them as v1.
+func TestSkillBaselineMigrationPublishesExistingSkills(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	migration, err := os.ReadFile("../../migrations/9015_ext_skill_version_baseline.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	ws, fresh, published := uuid.New(), uuid.New(), uuid.New()
+	exec(`SET LOCAL session_replication_role = replica`)
+	exec(`INSERT INTO skill (id, workspace_id, name, description, content) VALUES ($1, $3, 'antiga', 'd', 'corpo'), ($2, $3, 'publicada', 'd', 'rascunho')`, fresh, published, ws)
+	exec(`INSERT INTO skill_file (skill_id, path, content) VALUES ($1, 'a.md', 'apoio')`, fresh)
+	exec(`INSERT INTO ext_skill_version (workspace_id, skill_id, version, description, content, files) VALUES ($1, $2, 1, 'd', 'aprovado', '[]')`, ws, published)
+	exec(string(migration))
+	exec(string(migration)) // idempotent
+
+	v := &ext.Versions{DB: tx, Flags: flagService(ext.FlagVersions, true)}
+	id := func(u uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: u, Valid: true} }
+	got, err := v.ResolveSkill(ctx, id(uuid.New()), id(fresh))
+	if err != nil || got.Content != "corpo" || len(got.Files) != 1 || got.Files[0] != (ext.SkillFile{Path: "a.md", Content: "apoio"}) {
+		t.Fatalf("existing skill was not published as is: %+v, %v", got, err)
+	}
+	got, err = v.ResolveSkill(ctx, id(uuid.New()), id(published))
+	if err != nil || got.Content != "aprovado" {
+		t.Fatalf("an already published skill must not be touched: %+v, %v", got, err)
 	}
 }

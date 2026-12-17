@@ -19,7 +19,7 @@ import { versionsApi, type Run, type SkillVersions } from "./versions-api";
 
 function skillStatus(skill: SkillVersions): string {
   const latest = skill.versions[0];
-  if (!latest) return "Nunca publicada: os agentes recebem o texto atual, a cada edição.";
+  if (!latest) return "Nunca publicada: os agentes não recebem esta skill até você publicar a primeira versão.";
   return skill.has_draft
     ? `Publicada v${latest.version}. Há edições em rascunho, que os agentes ainda não recebem.`
     : `Publicada v${latest.version}. Sem edições pendentes.`;
@@ -43,7 +43,7 @@ export function SkillVersionsTab({ wsId }: { wsId: string }) {
       <h2 className="text-title-lg font-semibold tracking-tight">Versões de skills</h2>
       <Section
         title="Skills do workspace"
-        description="Você edita a skill na página Skills, como sempre. Depois da primeira publicação, os agentes só recebem o que você publicar."
+        description="Você edita a skill na página Skills, como sempre. Os agentes só recebem o que você publicar aqui."
       >
         {skills.data?.length === 0 && <Empty>Nenhuma skill neste workspace.</Empty>}
         {skills.data?.map((skill) => (

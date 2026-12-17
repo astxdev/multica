@@ -4834,6 +4834,10 @@ func (s *TaskService) LoadAgentSkills(ctx context.Context, agentID pgtype.UUID) 
 		// RF-17). If it cannot be resolved the skill is left out, so an
 		// unpublished draft never reaches an agent.
 		snap, snapErr := s.SkillVersions.ResolveSkill(ctx, agentID, sk.ID)
+		if errors.Is(snapErr, ext.ErrSkillUnpublished) {
+			slog.Info("skill not delivered: never published", "skill_id", data.ID)
+			continue
+		}
 		if snapErr != nil {
 			slog.Error("resolve skill version", "skill_id", data.ID, "error", snapErr)
 			continue

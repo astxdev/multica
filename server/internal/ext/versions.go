@@ -18,6 +18,10 @@ import (
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
+// ErrSkillUnpublished means the skill has only ever existed as a draft and
+// must not be delivered to an agent (RF-16).
+var ErrSkillUnpublished = errors.New("versions: skill has no published version")
+
 // SkillFile is one supporting file of a skill snapshot.
 type SkillFile struct {
 	Path    string `json:"path"`
@@ -38,8 +42,9 @@ type Versions struct {
 }
 
 // ResolveSkill returns the version of a skill an agent must receive: the
-// pinned one, otherwise the latest published one. A nil snapshot means the
-// skill was never published (or the feature is off) and the live row is used.
+// pinned one, otherwise the latest published one. A skill that was never
+// published yields ErrSkillUnpublished. A nil snapshot with a nil error means
+// the feature is off and the live row is used.
 func (v *Versions) ResolveSkill(ctx context.Context, agentID, skillID pgtype.UUID) (*SkillSnapshot, error) {
 	if v == nil || !enabled(ctx, v.Flags, FlagVersions) {
 		return nil, nil
@@ -54,7 +59,7 @@ func (v *Versions) ResolveSkill(ctx context.Context, agentID, skillID pgtype.UUI
 		ORDER BY (sv.id = p.version_id) DESC NULLS LAST, sv.version DESC
 		LIMIT 1`, agentID, skillID).Scan(&snap.Description, &snap.Content, &files)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return nil, ErrSkillUnpublished
 	}
 	if err != nil {
 		return nil, fmt.Errorf("versions: resolve skill: %w", err)

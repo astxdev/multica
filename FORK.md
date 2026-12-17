@@ -80,7 +80,8 @@ docker compose -f docker-compose.selfhost.yml \
 - Só agentes com runtime Claude Code usam o gateway.
 - O `modelo_fallback` é armazenado, mas a troca automática (RF-05) não está implementada.
 - A aba existe só no app web; o desktop não foi alterado.
-- O teto por task é o `max_budget` da chave virtual. Não é o teto por perfil do RF-12.
+- Há dois tetos de custo: o do perfil de guardrail (`--max-budget-usd`, RF-12) e o `max_budget` da chave virtual do LiteLLM, que vale por task.
+- Com `FF_EXT_VERSIONS` ligada, uma skill nunca publicada não é entregue aos agentes. A migration 9015 publica como v1 as skills que já existiam; skills criadas depois precisam ser publicadas em Configurações > Versões de skills.
 - Guardrails valem para agentes com runtime Claude Code. Em outro runtime, ou em agente com skills do runtime desativadas, a task falha em vez de rodar sem guardrail.
 - Regras `Bash(trecho)` comparam texto: servem para pedir aprovação de ações comuns, não contêm um agente hostil com Bash liberado. Para isso use "Somente leitura".
 - Ao atingir o teto de custo a task termina como `failed` no upstream, com `error_max_budget_usd` na mensagem; a tela Execuções mostra "custo excedido". Exige daemon compilado deste fork.
