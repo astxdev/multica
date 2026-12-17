@@ -8,7 +8,7 @@
  */
 "use client";
 
-import "@xyflow/react/style.css";
+import "@xyflow/react/dist/style.css";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
