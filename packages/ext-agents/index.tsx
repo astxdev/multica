@@ -21,6 +21,8 @@ import { extApi } from "./api";
 import { extKeys } from "./keys";
 import { ExtSettingsTab } from "./settings-tab";
 
+export { ExtHelpWidget } from "./help-widget";
+
 /**
  * Builds the fork's settings tabs. The server answers /api/ext only to human
  * owners/admins, so a failed config request simply means "no tab".

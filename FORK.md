@@ -28,6 +28,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Método `extRequest` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
+| `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` | Monta o botão flutuante de ajuda (o vídeo é um embed do YouTube) |
 | `apps/web/next.config.ts` | `@multica/ext-agents` em `transpilePackages` |
 | `apps/web/app/globals.css` | `@source` do Tailwind para o pacote do fork |
 | `apps/web/package.json` | Dependência `@multica/ext-agents` |

@@ -4,6 +4,8 @@ import { DashboardLayout } from "@multica/views/layout";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { SearchCommand, SearchTrigger } from "@multica/views/search";
 import { FloatingChat } from "@multica/views/chat";
+// FORK: floating help button (packages/ext-agents).
+import { ExtHelpWidget } from "@multica/ext-agents";
 import { WebNotificationBridge } from "@/components/web-notification-bridge";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
@@ -16,6 +18,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <SearchCommand />
           <WebNotificationBridge />
           <FloatingChat />
+          <ExtHelpWidget />
         </>
       }
     >
