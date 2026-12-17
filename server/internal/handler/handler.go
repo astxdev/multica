@@ -155,7 +155,11 @@ type DaemonPendingWorkNotifier interface {
 
 type Handler struct {
 	// FORK: optional per-agent model gateway (see internal/ext). Nil = upstream behavior.
-	ModelGateway           *ext.Gateway
+	ModelGateway *ext.Gateway
+	// FORK: optional per-agent guardrails (see internal/ext). Nil = upstream behavior.
+	Guardrails *ext.Guardrails
+	// FORK: optional skill and agent versioning (see internal/ext). Nil = upstream behavior.
+	Versions               *ext.Versions
 	Queries                *db.Queries
 	DB                     dbExecutor
 	TxStarter              txStarter

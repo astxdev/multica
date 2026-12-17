@@ -1814,6 +1814,21 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.Agent.ThinkingLevel = ""
 			resp.Agent.ServiceTier = ""
 		}
+		// FORK: enforce guardrail rules through launch arguments (RF-10, RF-12).
+		// Rules that cannot be enforced fail the task; it never runs unguarded.
+		if args, grErr := h.Guardrails.LaunchArgs(r.Context(), agent, runtime.Provider, resp.Agent.Model, len(resp.Agent.DisabledRuntimeSkills) > 0, resp.Agent.CustomArgs); grErr != nil {
+			slog.Error("daemon claim: guardrails", "task_id", uuidToString(task.ID), "error", grErr)
+			if _, ferr := h.TaskService.FailTask(r.Context(), task.ID, grErr.Error(), "", "", "agent_error", false, ""); ferr != nil {
+				slog.Error("daemon claim: fail task after guardrail error", "task_id", uuidToString(task.ID), "error", ferr)
+			}
+			return resp, deliveredCommentIDs, 0, 0, &claimBuildFailure{outcome: "error_guardrails", status: http.StatusConflict, message: "guardrails cannot be enforced for this task"}
+		} else {
+			resp.Agent.CustomArgs = args
+		}
+		// FORK: record which version of the agent this task runs with (RF-22).
+		if vErr := h.Versions.RecordTask(r.Context(), agent, runtime.Provider, resp.Agent.Model, task.ID); vErr != nil {
+			slog.Warn("daemon claim: record agent version", "task_id", uuidToString(task.ID), "error", vErr)
+		}
 		// System agents carry a product-owned instruction layer that ships with
 		// this binary instead of being copied into their row at creation. That
 		// is what makes it hot-updatable: editing the embedded file and

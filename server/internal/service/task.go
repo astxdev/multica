@@ -36,6 +36,8 @@ import (
 )
 
 type TaskService struct {
+	// FORK: optional published-skill-version resolver. Nil = upstream behavior.
+	SkillVersions *ext.Versions
 	// FORK: optional hook run inside the claim transaction (see internal/ext).
 	ClaimGuard func(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue) error
 	Queries    *db.Queries
@@ -4827,6 +4829,26 @@ func (s *TaskService) LoadAgentSkills(ctx context.Context, agentID pgtype.UUID) 
 			Name:        sk.Name,
 			Description: sk.Description,
 			Content:     sk.Content,
+		}
+		// FORK: a published or pinned version replaces the live draft (RF-16,
+		// RF-17). If it cannot be resolved the skill is left out, so an
+		// unpublished draft never reaches an agent.
+		snap, snapErr := s.SkillVersions.ResolveSkill(ctx, agentID, sk.ID)
+		if errors.Is(snapErr, ext.ErrSkillUnpublished) {
+			slog.Info("skill not delivered: never published", "skill_id", data.ID)
+			continue
+		}
+		if snapErr != nil {
+			slog.Error("resolve skill version", "skill_id", data.ID, "error", snapErr)
+			continue
+		}
+		if snap != nil {
+			data.Description, data.Content = snap.Description, snap.Content
+			for _, f := range snap.Files {
+				data.Files = append(data.Files, AgentSkillFileData{Path: f.Path, Content: f.Content})
+			}
+			result = append(result, data)
+			continue
 		}
 		files, _ := s.Queries.ListSkillFiles(ctx, sk.ID)
 		for _, f := range files {

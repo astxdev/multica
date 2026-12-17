@@ -7,10 +7,9 @@
  */
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -36,53 +35,7 @@ import {
   type RuntimeLimit,
 } from "./api";
 import { extKeys } from "./keys";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Erro inesperado";
-}
-
-/**
- * Wraps a write against /api/ext: refetches every ext query of the workspace
- * on settle and surfaces failures as a toast.
- *
- * @param wsId - Workspace whose ext cache is invalidated
- * @param fn - The write to perform
- * @returns A TanStack mutation
- */
-function useExtMutation<T>(wsId: string, fn: (input: T) => Promise<void>) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onError: (error) => toast.error(errorMessage(error)),
-    onSettled: () => client.invalidateQueries({ queryKey: extKeys.all(wsId) }),
-  });
-}
-
-function Section(props: {
-  title: string;
-  description: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="space-y-3">
-      <div className="flex items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h3 className="text-body font-semibold">{props.title}</h3>
-          <p className="mt-1 text-caption text-muted-foreground">{props.description}</p>
-        </div>
-        {props.action}
-      </div>
-      <div className="divide-y divide-surface-border rounded-xl border border-surface-border">
-        {props.children}
-      </div>
-    </section>
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="p-4 text-body text-muted-foreground">{children}</p>;
-}
+import { Empty, Section, useExtMutation } from "./shared";
 
 const EMPTY_MODEL: ExtModelInput = {
   display_name: "",

@@ -52,7 +52,22 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"contact_sales_inquiry":             workspaceDeleteKeep,
 	"daemon_connection":                 workspaceDelete,
 	"daemon_token":                      workspaceDelete,
+	"daily_task":                        workspaceDelete, // FORK
+	"ext_agent_guardrail":               workspaceDelete, // FORK
+	"ext_flow":                          workspaceDelete, // FORK
+	"ext_flow_node_run":                 workspaceDelete, // FORK
+	"ext_flow_run":                      workspaceDelete, // FORK
+	"ext_flow_version":                  workspaceDelete, // FORK
+	"ext_service":                       workspaceDelete, // FORK
+	"ext_agent_profile":                 workspaceDelete, // FORK
+	"ext_agent_skill_pin":               workspaceDelete, // FORK
+	"ext_agent_version":                 workspaceDelete, // FORK
+	"ext_skill_version":                 workspaceDelete, // FORK
+	"ext_task_agent_version":            workspaceDelete, // FORK
 	"ext_agent_model":                   workspaceDelete, // FORK
+	"ext_guardrail_event":               workspaceDelete, // FORK
+	"ext_guardrail_profile":             workspaceDelete, // FORK
+	"ext_workspace_policy":              workspaceDelete, // FORK
 	"ext_model":                         workspaceDelete, // FORK
 	"ext_runtime_limit":                 workspaceDelete, // FORK
 	"feedback":                          workspaceDeleteDetach,

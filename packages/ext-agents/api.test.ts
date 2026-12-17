@@ -17,6 +17,9 @@ describe("ext api parsing", () => {
       expect(parseExtConfig(payload)).toEqual({
         model_gateway: false,
         runtime_limits: false,
+        guardrails: false,
+      versions: false,
+      flows: false,
       });
     },
   );
@@ -25,6 +28,9 @@ describe("ext api parsing", () => {
     expect(parseExtConfig({ model_gateway: true, runtime_limits: false })).toEqual({
       model_gateway: true,
       runtime_limits: false,
+      guardrails: false,
+      versions: false,
+      flows: false,
     });
   });
 

@@ -254,6 +254,10 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				finalResultText = msg.ResultText
 				resultIsError = msg.IsError
 				terminalReasonError = claudeTerminalReasonFailure(msg.TerminalReason, msg.ResultText)
+				// FORK: keep the reason when the cost ceiling stops the run (RF-12).
+				if budgetErr := claudeBudgetFailure(msg.Subtype); budgetErr != "" {
+					terminalReasonError = budgetErr
+				}
 				sessionID = msg.SessionID
 				if resultUsage := claudeResultUsage(msg, opts.Model); len(resultUsage) > 0 {
 					usage = resultUsage

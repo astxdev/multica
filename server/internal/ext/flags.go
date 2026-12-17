@@ -10,10 +10,13 @@ import (
 )
 
 // Feature flag keys. With the standard env provider they are toggled by
-// FF_EXT_MODEL_GATEWAY=true and FF_EXT_RUNTIME_LIMITS=true.
+// FF_EXT_MODEL_GATEWAY, FF_EXT_RUNTIME_LIMITS, FF_EXT_GUARDRAILS and FF_EXT_VERSIONS.
 const (
 	FlagModelGateway  = "ext_model_gateway"
 	FlagRuntimeLimits = "ext_runtime_limits"
+	FlagGuardrails    = "ext_guardrails"
+	FlagVersions      = "ext_versions"
+	FlagFlows         = "ext_flows"
 )
 
 func enabled(ctx context.Context, flags *featureflag.Service, key string) bool {
