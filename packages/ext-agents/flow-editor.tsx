@@ -45,6 +45,7 @@ import { extKeys } from "./keys";
 import { useExtMutation } from "./shared";
 import { availableVariables, referenceProblems, type FlowSamples, type FlowVariable } from "./flow-variables";
 import { VariableField } from "./variable-field";
+import { NodeTestDetails, NodeTestResult, StartTestDialog, TestBar } from "./flow-test-run";
 
 type StepData = { step: FlowNode };
 type StepNode = Node<StepData, "step">;
@@ -59,6 +60,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 const STATUS_LABELS: Record<string, string> = {
   running: "rodando",
+  paused: "pausada",
   waiting_approval: "aguardando aprovação",
   completed: "concluída",
   failed: "falhou",
@@ -75,12 +77,22 @@ const STATUS_RING: Record<string, string> = {
 /** Status of each node in the run being watched; empty when none is selected. */
 const RunStatusContext = createContext<Record<string, string>>({});
 
+/** Set only while the run being watched is a step-by-step test. */
+type TestControls = {
+  run: FlowRunDetail;
+  busy: boolean;
+  step: () => void;
+  rerun: (nodeId: string) => void;
+};
+const TestRunContext = createContext<TestControls | null>(null);
+
 function StepNodeView({ data, selected }: NodeProps<StepNode>) {
   const status = useContext(RunStatusContext)[data.step.id];
+  const test = useContext(TestRunContext);
   const { type, id } = data.step;
   return (
     <div
-      className={`min-w-44 rounded-xl border bg-background px-3 py-2 ${selected ? "border-primary" : "border-surface-border"} ${status ? (STATUS_RING[status] ?? "") : ""}`}
+      className={`min-w-44 ${test ? "w-64" : ""} rounded-xl border bg-background px-3 py-2 ${selected ? "border-primary" : "border-surface-border"} ${status ? (STATUS_RING[status] ?? "") : ""}`}
     >
       {type !== "trigger" && <Handle type="target" position={Position.Left} />}
       <p className="text-caption text-muted-foreground">{TYPE_LABELS[type] ?? type}</p>
@@ -94,6 +106,17 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
         </>
       ) : (
         type !== "output" && <Handle type="source" position={Position.Right} />
+      )}
+      {test && (
+        <NodeTestResult
+          record={test.run.nodes.find((n) => n.node_id === id)}
+          isTrigger={type === "trigger"}
+          isNext={test.run.status === "paused" && test.run.current_node === id}
+          canRerun={["paused", "completed", "failed"].includes(test.run.status)}
+          busy={test.busy}
+          onStep={test.step}
+          onRerun={() => test.rerun(id)}
+        />
       )}
     </div>
   );
@@ -282,7 +305,21 @@ function TriggersPanel(props: {
   const webhook = useExtMutation(props.wsId, async () => {
     setWebhookUrl(window.location.origin + (await flowsApi.webhook(flow.id)));
   });
-  if (!flow.service) return <p className={LABEL}>Publique o fluxo para liberar os gatilhos.</p>;
+  // The input is shown before publishing too: step-by-step tests run on the draft.
+  const inputField = (
+    <label className={FIELD}>
+      <span className={LABEL}>Entrada (JSON)</span>
+      <Textarea rows={3} className="font-mono" value={input} onChange={(e) => setInput(e.target.value)} />
+    </label>
+  );
+  if (!flow.service) {
+    return (
+      <div className="space-y-4">
+        {inputField}
+        <p className={LABEL}>Use esta entrada em “Testar passo a passo”. Publique o fluxo para liberar os gatilhos.</p>
+      </div>
+    );
+  }
   const run = () => {
     try {
       start.mutate(JSON.parse(input), { onSuccess: () => toast.success("Execução iniciada") });
@@ -292,10 +329,7 @@ function TriggersPanel(props: {
   };
   return (
     <div className="space-y-4">
-      <label className={FIELD}>
-        <span className={LABEL}>Entrada (JSON)</span>
-        <Textarea rows={3} className="font-mono" value={input} onChange={(e) => setInput(e.target.value)} />
-      </label>
+      {inputField}
       <Button size="sm" disabled={start.isPending} onClick={run}>Rodar agora</Button>
       <label className={FIELD}>
         <span className={LABEL}>Agenda (cron, vazio = sem agenda)</span>
@@ -398,7 +432,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
     queryKey: extKeys.flowRun(wsId, runId),
     queryFn: () => flowsApi.run(runId),
     enabled: runId !== "",
-    refetchInterval: 3000,
+    refetchInterval: 1500,
   });
   // The latest runs provide real field names and values for the autocomplete.
   // Several, because the newest one may have failed early or taken another branch.
@@ -422,6 +456,33 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
       else (samples.outputs[record.node_id] ??= []).push(record.output);
     }
   }
+  const [confirmTest, setConfirmTest] = useState(false);
+  const startTest = useExtMutation(wsId, async (input: unknown) => {
+    setRunId(await flowsApi.startTest(flow.id, input, graph));
+    setConfirmTest(false);
+    // Deselect, so the side panel shows the run instead of a node form.
+    setNodes((all) => all.map((n) => (n.selected ? { ...n, selected: false } : n)));
+  });
+  const beginTest = () => {
+    let input: unknown;
+    try {
+      input = JSON.parse(testInput);
+    } catch {
+      toast.error("A entrada não é um JSON válido");
+      return;
+    }
+    startTest.mutate(input);
+  };
+  const stepTest = useExtMutation(wsId, (untilEnd: boolean) => flowsApi.stepTest(runId, graph, untilEnd));
+  const rerunTest = useExtMutation(wsId, (nodeId: string) => flowsApi.rerunTest(runId, graph, nodeId));
+  const decideTest = useExtMutation(wsId, (approve: boolean) => flowsApi.decide(runId, approve));
+  const cancelTest = useExtMutation(wsId, () => flowsApi.cancel(runId));
+  const testRun = run.data?.trigger === "test" ? run.data : null;
+  const testBusy = stepTest.isPending || rerunTest.isPending || decideTest.isPending || cancelTest.isPending;
+  const testControls: TestControls | null = testRun
+    ? { run: testRun, busy: testBusy, step: () => stepTest.mutate(false), rerun: (id) => rerunTest.mutate(id) }
+    : null;
+  const selectedRecord = selected ? run.data?.nodes.find((n) => n.node_id === selected.id) : undefined;
   const statuses = useMemo(
     () => Object.fromEntries((run.data?.nodes ?? []).map((n) => [n.node_id, n.status])),
     [run.data],
@@ -438,11 +499,23 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
+          <Button size="sm" variant="outline" onClick={() => setConfirmTest(true)}>▶ Testar passo a passo</Button>
           <Button size="sm" disabled={publish.isPending} onClick={() => publish.mutate(undefined, { onSuccess: () => toast.success("Fluxo publicado") })}>Publicar</Button>
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          {testRun && (
+            <TestBar
+              run={testRun}
+              busy={testBusy}
+              onStep={(untilEnd) => stepTest.mutate(untilEnd)}
+              onDecide={(approve) => decideTest.mutate(approve)}
+              onCancel={() => cancelTest.mutate(undefined)}
+              onClose={() => setRunId("")}
+            />
+          )}
+          <TestRunContext.Provider value={testControls}>
           <RunStatusContext.Provider value={statuses}>
             <ReactFlow
               nodes={nodes}
@@ -457,12 +530,14 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               <Controls />
             </ReactFlow>
           </RunStatusContext.Provider>
+          </TestRunContext.Provider>
         </div>
         <aside className="w-80 space-y-6 overflow-y-auto border-l border-surface-border p-4">
           {warnings.map((w) => (
             <p key={w} className="text-caption text-warning">{w}</p>
           ))}
           {selected ? (
+            <>
             <NodePanel
               key={selected.id}
               step={selected.data.step}
@@ -473,6 +548,8 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               onChange={(patch) => patchNode(selected.id, patch)}
               onDelete={() => deleteNode(selected.id)}
             />
+            {selectedRecord && <NodeTestDetails record={selectedRecord} />}
+            </>
           ) : (
             <>
               <TriggersPanel wsId={wsId} detail={detail} input={testInput} onInputChange={setTestInput} />
@@ -486,7 +563,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
                     className={`block w-full rounded-lg border p-2 text-left text-caption ${r.id === runId ? "border-primary" : "border-surface-border"}`}
                     onClick={() => setRunId(r.id === runId ? "" : r.id)}
                   >
-                    {new Date(r.created_at).toLocaleString("pt-BR")} · {STATUS_LABELS[r.status] ?? r.status}
+                    {new Date(r.created_at).toLocaleString("pt-BR")} · {r.trigger === "test" && "teste · "}{STATUS_LABELS[r.status] ?? r.status}
                   </button>
                 ))}
               </div>
@@ -495,6 +572,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
           )}
         </aside>
       </div>
+      <StartTestDialog open={confirmTest} busy={startTest.isPending} onCancel={() => setConfirmTest(false)} onConfirm={beginTest} />
     </div>
   );
 }

@@ -70,6 +70,8 @@ const runSummarySchema = z.object({
 const runDetailSchema = z.object({
   id: z.string(),
   status: z.string(),
+  trigger: z.string().default(""),
+  current_node: z.string().default(""),
   error: z.string().default(""),
   output: z.unknown(),
   nodes: z
@@ -258,6 +260,23 @@ export const flowsApi = {
   runs: async (id: string) => parseFlowRuns(await api.extRequest(`/flows/${id}/runs`)),
   start: (id: string, input: unknown) => send(`/flows/${id}/runs`, "POST", input),
   run: async (runId: string) => parseFlowRun(await api.extRequest(`/flow-runs/${runId}`)),
+  /**
+   * Starts a step-by-step test of the graph as it is in the editor.
+   *
+   * @returns The id of the test run
+   * @throws {Error} When `input` is not a JSON object or the server rejects the graph
+   */
+  startTest: async (id: string, input: unknown, graph: FlowGraph): Promise<string> => {
+    const parsed = z.object({ id: z.string() }).safeParse(
+      await api.extRequest(`/flows/${id}/test-runs`, { method: "POST", body: { input, graph } }),
+    );
+    if (!parsed.success) throw new Error("O servidor não devolveu o teste criado");
+    return parsed.data.id;
+  },
+  stepTest: (runId: string, graph: FlowGraph, untilEnd: boolean) =>
+    send(`/flow-runs/${runId}/step`, "POST", { graph, until_end: untilEnd }),
+  rerunTest: (runId: string, graph: FlowGraph, nodeId: string) =>
+    send(`/flow-runs/${runId}/rerun`, "POST", { graph, node_id: nodeId }),
   decide: (runId: string, approve: boolean) => send(`/flow-runs/${runId}/decision`, "POST", { approve }),
   retry: (runId: string) => send(`/flow-runs/${runId}/retry`, "POST"),
   cancel: (runId: string) => send(`/flow-runs/${runId}/cancel`, "POST"),

@@ -40,6 +40,9 @@ func (a *API) mountFlows(r chi.Router) {
 		r.Post("/flow-runs/{id}/decision", a.decideFlowRun)
 		r.Post("/flow-runs/{id}/retry", a.retryFlowRun)
 		r.Post("/flow-runs/{id}/cancel", a.cancelFlowRun)
+		r.Post("/flows/{id}/test-runs", a.startTestRun)
+		r.Post("/flow-runs/{id}/step", a.stepTestRun)
+		r.Post("/flow-runs/{id}/rerun", a.rerunTestNode)
 	})
 }
 
@@ -600,7 +603,7 @@ func (a *API) cancelFlowRun(w http.ResponseWriter, r *http.Request) {
 	}
 	tag, err := a.DB.Exec(r.Context(), `
 		UPDATE ext_flow_run SET status = 'cancelled', completed_at = now()
-		WHERE workspace_id = $1 AND id = $2 AND status IN ('running', 'waiting_approval')`, ws, id)
+		WHERE workspace_id = $1 AND id = $2 AND status IN ('running', 'paused', 'waiting_approval')`, ws, id)
 	switch {
 	case err != nil:
 		respondError(w, http.StatusInternalServerError, "failed to cancel run")
