@@ -21,6 +21,7 @@ vi.mock("@multica/core/issues/stores/selection-store", () => ({
 const batchUpdate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const batchDelete = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock("@multica/core/issues/mutations", () => ({
+  useBatchArchiveIssues: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useBatchUpdateIssues: () => ({ mutateAsync: batchUpdate, isPending: false }),
   useBatchDeleteIssues: () => ({ mutateAsync: batchDelete, isPending: false }),
 }));

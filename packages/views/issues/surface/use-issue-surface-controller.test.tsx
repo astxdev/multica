@@ -64,6 +64,7 @@ vi.mock("@multica/core/hooks", () => ({
 }));
 
 vi.mock("@multica/core/issues/mutations", () => ({
+  useBatchArchiveIssues: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateIssue: () => ({ mutate: updateIssueMutate, isPending: false }),
   useBatchUpdateIssues: () => ({
     mutateAsync: batchUpdateMutateAsync,
