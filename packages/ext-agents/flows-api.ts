@@ -121,11 +121,13 @@ function keysOf(value: unknown): string[] {
 }
 
 /**
- * Checks every agent-to-agent connection against the agents' contracts (RF-27).
+ * Checks every agent-to-agent path against the agents' contracts (RF-27).
+ * Condition and approval nodes are looked through: they sit between two agents
+ * without producing the data the second one asks for.
  *
  * @param graph - The flow being edited
  * @param agents - Agents with their input/output JSON Schemas
- * @returns One human-readable warning per connection whose source does not
+ * @returns One human-readable warning per pair of agent nodes whose source does not
  *   declare a field the target requires; empty when nothing can be said
  */
 export function contractWarnings(graph: FlowGraph, agents: FlowAgent[]): string[] {
@@ -133,16 +135,36 @@ export function contractWarnings(graph: FlowGraph, agents: FlowAgent[]): string[
     const node = graph.nodes.find((n) => n.id === nodeId);
     return node?.type === "agent" ? agents.find((a) => a.id === node.agent_id) : undefined;
   };
+  const passThrough = new Set(
+    graph.nodes.filter((n) => n.type === "condition" || n.type === "approval").map((n) => n.id),
+  );
+  // Ids of the first non-pass-through nodes reachable from nodeId. `seen` also
+  // ends the walk on drafts with cycles, which are only rejected on publish.
+  const successors = (nodeId: string, seen = new Set<string>()): Set<string> => {
+    const found = new Set<string>();
+    for (const edge of graph.edges) {
+      if (edge.source !== nodeId || seen.has(edge.target)) continue;
+      if (!passThrough.has(edge.target)) {
+        found.add(edge.target);
+        continue;
+      }
+      seen.add(edge.target);
+      for (const id of successors(edge.target, seen)) found.add(id);
+    }
+    return found;
+  };
   const warnings: string[] = [];
-  for (const edge of graph.edges) {
-    const source = agentOf(edge.source);
-    const target = agentOf(edge.target);
-    const required = z.array(z.string()).safeParse(target?.input_schema?.required);
-    if (!source || !target || !required.success) continue;
+  for (const node of graph.nodes) {
+    const source = agentOf(node.id);
+    if (!source) continue;
     const provided = new Set(keysOf(source.output_schema?.properties));
-    const missing = required.data.filter((field) => !provided.has(field));
-    if (missing.length > 0) {
-      warnings.push(`A saída de "${edge.source}" não declara ${missing.join(", ")}, que "${edge.target}" exige.`);
+    for (const targetId of successors(node.id)) {
+      const required = z.array(z.string()).safeParse(agentOf(targetId)?.input_schema?.required);
+      if (!required.success) continue;
+      const missing = required.data.filter((field) => !provided.has(field));
+      if (missing.length > 0) {
+        warnings.push(`A saída de "${node.id}" não declara ${missing.join(", ")}, que "${targetId}" exige.`);
+      }
     }
   }
   return warnings;

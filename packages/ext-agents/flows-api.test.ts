@@ -42,6 +42,35 @@ describe("contractWarnings", () => {
     expect(contractWarnings(graph, agents({ titulo: {} }))).toEqual([]);
   });
 
+  const through = (...middle: { id: string; type: string; handle?: string }[]) => {
+    const ids = ["a", ...middle.map((m) => m.id), "b"];
+    return {
+      nodes: [...graph.nodes, ...middle.map(({ id, type }) => ({ id, type, position: { x: 0, y: 0 } }))],
+      edges: ids.slice(1).map((target, i) => ({ source: ids[i]!, target, handle: middle[i - 1]?.handle })),
+    };
+  };
+
+  it.each([
+    ["a condition", through({ id: "c", type: "condition", handle: "true" })],
+    ["an approval", through({ id: "p", type: "approval" })],
+    ["both", through({ id: "c", type: "condition", handle: "false" }, { id: "p", type: "approval" })],
+  ])("warns across %s", (_, g) => {
+    expect(contractWarnings(g, agents({}))).toEqual(['A saída de "a" não declara titulo, que "b" exige.']);
+    expect(contractWarnings(g, agents({ titulo: {} }))).toEqual([]);
+  });
+
+  it("warns once when both branches of a condition reach the same agent", () => {
+    const g = through({ id: "c", type: "condition", handle: "true" });
+    g.edges.push({ source: "c", target: "b", handle: "false" });
+    expect(contractWarnings(g, agents({}))).toHaveLength(1);
+  });
+
+  it("terminates on a draft with a cycle of pass-through nodes", () => {
+    const g = through({ id: "c", type: "condition", handle: "true" }, { id: "p", type: "approval" });
+    g.edges.push({ source: "p", target: "c", handle: undefined });
+    expect(contractWarnings(g, agents({}))).toHaveLength(1);
+  });
+
   it("is quiet when the target has no contract", () => {
     const loose = agents({}).map((a) => ({ ...a, input_schema: null }));
     expect(contractWarnings(graph, loose)).toEqual([]);
