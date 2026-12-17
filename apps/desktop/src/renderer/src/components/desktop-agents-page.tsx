@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+// FORK: injects the .zip import button (packages/ext-agents).
+import { ExtAgentImportButton } from "@multica/ext-agents";
 import { AgentsPage } from "@multica/views/agents";
 import type { DaemonStatus } from "../../../shared/daemon-types";
 
@@ -49,6 +51,7 @@ export function DesktopAgentsPage() {
       // page synthesizes a placeholder local row so the filter dropdown
       // still has a Local option to pick in the empty window.
       hasLocalMachine
+      headerExtra={<ExtAgentImportButton />}
     />
   );
 }

@@ -22,6 +22,7 @@ import { extKeys } from "./keys";
 import { ExtSettingsTab } from "./settings-tab";
 
 export { ExtHelpWidget } from "./help-widget";
+export { ExtAgentImportButton } from "./agent-import-dialog";
 
 /**
  * Builds the fork's settings tabs. The server answers /api/ext only to human

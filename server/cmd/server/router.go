@@ -1608,7 +1608,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/env", h.GetAgentEnv)
 					r.Put("/env", h.UpdateAgentEnv)
 				})
-				// Bulk export: zip of INSTRUCTIONS.md per selected agent, one
+				// Bulk export: zip of AGENT.md per selected agent, one
 				// folder each. Sits outside /{id} since it takes a body of ids.
 				r.Post("/export", h.ExportAgents)
 			})

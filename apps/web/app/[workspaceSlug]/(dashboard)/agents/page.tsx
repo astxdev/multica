@@ -1,3 +1,5 @@
+// FORK: injects the .zip import button (packages/ext-agents).
+import { ExtAgentImportButton } from "@multica/ext-agents";
 import { AgentsPage } from "@multica/views/agents";
 
 // Web has no bundled daemon, so the runtime filter always groups
@@ -8,5 +10,5 @@ import { AgentsPage } from "@multica/views/agents";
 // section appears in the dropdown the same way it does on the
 // Runtimes page.
 export default function AgentsRoute() {
-  return <AgentsPage />;
+  return <AgentsPage headerExtra={<ExtAgentImportButton />} />;
 }

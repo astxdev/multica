@@ -69,6 +69,8 @@ html[lang|="ja"] {
 @source "../../../../../packages/core/**/*.{ts,tsx}";
 @source "../../../../../packages/views/**/*.{ts,tsx}";
 @source "./**/*.tsx";
+/* FORK: the fork's UI (packages/ext-agents). */
+@source "../../../../../packages/ext-agents/*.{ts,tsx}";
 
 /* Desktop-specific: override sidebar container padding for traffic light layout */
 [data-slot="sidebar-container"] {
