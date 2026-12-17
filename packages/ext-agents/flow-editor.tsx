@@ -10,7 +10,7 @@
 
 import "@xyflow/react/dist/style.css";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   Background,
   Controls,
@@ -43,6 +43,8 @@ import {
 } from "./flows-api";
 import { extKeys } from "./keys";
 import { useExtMutation } from "./shared";
+import { availableVariables, referenceProblems, type FlowSamples, type FlowVariable } from "./flow-variables";
+import { VariableField } from "./variable-field";
 
 type StepData = { step: FlowNode };
 type StepNode = Node<StepData, "step">;
@@ -143,6 +145,8 @@ function NodeNameField(props: { id: string; onRename: (to: string) => boolean })
 function NodePanel(props: {
   step: FlowNode;
   agents: FlowAgent[];
+  graph: FlowGraph;
+  variables: FlowVariable[];
   onRename: (to: string) => boolean;
   onChange: (patch: Partial<FlowNode>) => void;
   onDelete: () => void;
@@ -170,20 +174,27 @@ function NodePanel(props: {
         </label>
       )}
       {(step.type === "agent" || step.type === "approval" || step.type === "output") && (
-        <label className={FIELD}>
-          <span className={LABEL}>{promptLabel}</span>
-          <Textarea rows={8} value={step.prompt ?? ""} onChange={(e) => onChange({ prompt: e.target.value })} />
-          <span className={LABEL}>
-            Use {"{{entrada.campo}}"} para os dados do gatilho e {"{{nos.id_do_no.saida.campo}}"} para a saída de um nó anterior. Resposta em texto livre fica em saida.texto.
-          </span>
-        </label>
+        <VariableField
+          label={promptLabel}
+          mode="template"
+          value={step.prompt ?? ""}
+          onChange={(prompt) => onChange({ prompt })}
+          variables={props.variables}
+          problems={referenceProblems(step.prompt ?? "", "template", props.graph, step.id)}
+          hint="Digite {{ para escolher um dado do gatilho ou a saída de um nó anterior."
+        />
       )}
       {step.type === "condition" && (
         <>
-          <label className={FIELD}>
-            <span className={LABEL}>Campo</span>
-            <Input value={step.field ?? ""} placeholder="nos.resumo.saida.palavras" onChange={(e) => onChange({ field: e.target.value })} />
-          </label>
+          <VariableField
+            label="Campo"
+            mode="path"
+            value={step.field ?? ""}
+            placeholder="nos.resumo.saida.palavras"
+            onChange={(field) => onChange({ field })}
+            variables={props.variables}
+            problems={referenceProblems(step.field ?? "", "path", props.graph, step.id)}
+          />
           <label className={FIELD}>
             <span className={LABEL}>Operador</span>
             <NativeSelect size="sm" value={step.operator ?? ""} onChange={(e) => onChange({ operator: e.target.value })}>
@@ -253,11 +264,16 @@ function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
   );
 }
 
-function TriggersPanel(props: { wsId: string; detail: FlowDetail }) {
+function TriggersPanel(props: {
+  wsId: string;
+  detail: FlowDetail;
+  input: string;
+  onInputChange: (value: string) => void;
+}) {
   const { flow } = props.detail;
   const [cron, setCron] = useState(flow.service?.cron ?? "");
   const [active, setActive] = useState(flow.service?.active ?? true);
-  const [input, setInput] = useState("{}");
+  const { input, onInputChange: setInput } = props;
   const [webhookUrl, setWebhookUrl] = useState("");
   const save = useExtMutation(props.wsId, () =>
     flowsApi.service(flow.id, { active, cron, timezone: flow.service?.timezone || "America/Sao_Paulo" }),
@@ -312,6 +328,8 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   const [nodes, setNodes, onNodesChange] = useNodesState<StepNode>(toNodes(flow.draft));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(flow.draft));
   const [runId, setRunId] = useState("");
+  // Lives here and not in TriggersPanel: it also feeds the {{entrada.*}} suggestions.
+  const [testInput, setTestInput] = useState("{}");
 
   const graph = useMemo<FlowGraph>(
     () => ({
@@ -382,6 +400,28 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
     enabled: runId !== "",
     refetchInterval: 3000,
   });
+  // The latest runs provide real field names and values for the autocomplete.
+  // Several, because the newest one may have failed early or taken another branch.
+  const recentRuns = useQueries({
+    queries: (runs.data ?? []).slice(0, 5).map((r) => ({
+      queryKey: extKeys.flowRun(wsId, r.id),
+      queryFn: () => flowsApi.run(r.id),
+    })),
+  });
+  const samples: FlowSamples = { entrada: [], outputs: {} };
+  try {
+    samples.entrada.push(JSON.parse(testInput));
+  } catch {
+    // Still being typed; suggestions fall back to past runs.
+  }
+  const triggerId = nodes.find((n) => n.data.step.type === "trigger")?.id;
+  for (const query of recentRuns) {
+    for (const record of query.data?.nodes ?? []) {
+      if (record.status !== "completed" || record.output == null) continue;
+      if (record.node_id === triggerId) samples.entrada.push(record.output);
+      else (samples.outputs[record.node_id] ??= []).push(record.output);
+    }
+  }
   const statuses = useMemo(
     () => Object.fromEntries((run.data?.nodes ?? []).map((n) => [n.node_id, n.status])),
     [run.data],
@@ -427,13 +467,15 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               key={selected.id}
               step={selected.data.step}
               agents={agents}
+              graph={graph}
+              variables={availableVariables(graph, selected.id, agents, samples)}
               onRename={(to) => renameNode(selected.id, to)}
               onChange={(patch) => patchNode(selected.id, patch)}
               onDelete={() => deleteNode(selected.id)}
             />
           ) : (
             <>
-              <TriggersPanel wsId={wsId} detail={detail} />
+              <TriggersPanel wsId={wsId} detail={detail} input={testInput} onInputChange={setTestInput} />
               <div className="space-y-2">
                 <p className="text-body font-semibold">Execuções</p>
                 {runs.data?.length === 0 && <p className={LABEL}>Nenhuma execução ainda.</p>}
