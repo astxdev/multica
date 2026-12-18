@@ -222,6 +222,16 @@ export const flowsApi = {
   list: async () => parseFlows(await api.extRequest("/flows")),
   get: async (id: string) => parseFlowDetail(await api.extRequest(`/flows/${id}`)),
   create: (name: string) => send("/flows", "POST", { name }),
+  /**
+   * Creates an empty flow and returns its id, for callers that fill it right away.
+   *
+   * @throws {Error} When the server does not return the created flow
+   */
+  createWithId: async (name: string): Promise<string> => {
+    const created = z.object({ id: z.string() }).safeParse(await api.extRequest("/flows", { method: "POST", body: { name } }));
+    if (!created.success) throw new Error("O servidor não devolveu o fluxo criado");
+    return created.data.id;
+  },
   save: (id: string, name: string, draft: FlowGraph) => send(`/flows/${id}`, "PUT", { name, draft }),
   remove: (id: string) => send(`/flows/${id}`, "DELETE"),
   /**
