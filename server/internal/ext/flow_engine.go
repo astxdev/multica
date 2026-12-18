@@ -28,6 +28,20 @@ type AgentIssue struct {
 	Description string
 }
 
+// IssueComment is a comment the executor asks the host application to post
+// on an issue and to wake the mentioned agent with.
+type IssueComment struct {
+	WorkspaceID pgtype.UUID
+	IssueID     pgtype.UUID
+	AgentID     pgtype.UUID
+	AuthorID    pgtype.UUID
+	// Content already carries the mention link and the idempotency Marker.
+	Content string
+	// Marker identifies this comment: the host must not post a second comment
+	// containing it on the same issue, nor wake the agent twice for it.
+	Marker string
+}
+
 // TaskOutcome is the state of the latest task an agent has on an issue.
 type TaskOutcome struct {
 	Status string
@@ -43,6 +57,9 @@ type FlowEngine struct {
 	CreateIssue func(ctx context.Context, in AgentIssue) (pgtype.UUID, error)
 	// TaskOutcome reads the agent's latest task on the issue. Defaults to the database.
 	TaskOutcome func(ctx context.Context, issueID, agentID pgtype.UUID) (TaskOutcome, error)
+	// CommentOnIssue posts the comment and enqueues the mentioned agent. It must
+	// be idempotent per (issue, Marker). Injected by the router.
+	CommentOnIssue func(ctx context.Context, in IssueComment) error
 	// NextRun computes the next fire time of a cron expression.
 	NextRun func(cron, timezone string) (time.Time, error)
 	// CancelTask stops one agent task, including a run in progress on a daemon.
@@ -279,6 +296,9 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 		}
 		return tx.Commit(ctx)
 
+	case NodeCommentChildren:
+		return e.commentChildren(ctx, tx, runID, nodeRunID, ws, createdBy, node, scope, graph.next(current, ""))
+
 	case NodeAgent:
 		agentID, err := util.ParseUUID(node.AgentID)
 		if err != nil {
@@ -304,6 +324,72 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 		return nil // still queued or running
 	}
 	return e.fail(ctx, tx, runID, current, "tipo de nó desconhecido")
+}
+
+// commentChildren runs a comment_children node. It waits (returning nil, so the
+// next tick looks again) until every sub-issue of the source step is done or
+// cancelled, then comments on each finished one, mentioning the node's agent.
+//
+// The run row stays locked for the whole call, so two server replicas cannot
+// comment twice; CommentOnIssue is idempotent for the case where a crash
+// happens between the comments and the commit.
+func (e *FlowEngine) commentChildren(ctx context.Context, tx pgx.Tx, runID, nodeRunID, ws, createdBy pgtype.UUID, node FlowNode, scope flowScope, next string) error {
+	if e.CommentOnIssue == nil {
+		return e.fail(ctx, tx, runID, node.ID, "o servidor não está configurado para comentar em issues")
+	}
+	var sourceIssue pgtype.UUID
+	err := tx.QueryRow(ctx, `SELECT issue_id FROM ext_flow_node_run WHERE run_id = $1 AND node_id = $2 AND status = 'completed'`, runID, node.Field).Scan(&sourceIssue)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !sourceIssue.Valid) {
+		return e.fail(ctx, tx, runID, node.ID, fmt.Sprintf("o passo %q ainda não rodou ou não tem issue", node.Field))
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT id, status FROM issue WHERE workspace_id = $1 AND parent_issue_id = $2 ORDER BY created_at, id`, ws, sourceIssue)
+	if err != nil {
+		return fmt.Errorf("list sub-issues: %w", err)
+	}
+	type child struct {
+		ID     pgtype.UUID
+		Status string
+	}
+	children, err := pgx.CollectRows(rows, pgx.RowToStructByPos[child])
+	if err != nil {
+		return fmt.Errorf("read sub-issues: %w", err)
+	}
+	if len(children) == 0 {
+		return e.fail(ctx, tx, runID, node.ID, fmt.Sprintf("o passo %q não criou sub-issues: peça no prompt dele para criar cada item como sub-issue da própria issue (multica issue create --parent)", node.Field))
+	}
+	for _, c := range children {
+		if c.Status != "done" && c.Status != "cancelled" {
+			return nil // still being worked on
+		}
+	}
+	agentID, err := util.ParseUUID(node.AgentID)
+	if err != nil {
+		return e.fail(ctx, tx, runID, node.ID, "agente inválido")
+	}
+	text, err := scope.render(node.Prompt)
+	if err != nil {
+		return e.fail(ctx, tx, runID, node.ID, err.Error())
+	}
+	var agentName string
+	if err := tx.QueryRow(ctx, `SELECT name FROM agent WHERE id = $1 AND workspace_id = $2`, agentID, ws).Scan(&agentName); err != nil {
+		return e.fail(ctx, tx, runID, node.ID, "o agente a mencionar não existe neste workspace")
+	}
+	marker := "flow-step:" + util.UUIDToString(nodeRunID)
+	content := fmt.Sprintf("[@%s](mention://agent/%s) %s\n\n<!-- %s -->", agentName, util.UUIDToString(agentID), text, marker)
+	commented := []string{}
+	for _, c := range children {
+		if c.Status != "done" {
+			continue // cancelled: there is nothing to schedule
+		}
+		if err := e.CommentOnIssue(ctx, IssueComment{WorkspaceID: ws, IssueID: c.ID, AgentID: agentID, AuthorID: createdBy, Content: content, Marker: marker}); err != nil {
+			return fmt.Errorf("comment on %s: %w", util.UUIDToString(c.ID), err)
+		}
+		commented = append(commented, util.UUIDToString(c.ID))
+	}
+	return e.complete(ctx, tx, runID, nodeRunID, map[string]any{"comentadas": len(commented), "issues": commented}, next)
 }
 
 func (e *FlowEngine) startAgent(ctx context.Context, tx pgx.Tx, runID, nodeRunID, ws, agentID, createdBy pgtype.UUID, node FlowNode, scope flowScope, flowName string) error {

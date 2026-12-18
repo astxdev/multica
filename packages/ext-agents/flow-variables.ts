@@ -102,6 +102,8 @@ function declaredFields(node: FlowNode, agents: FlowAgent[]): string[] {
       return ["resultado"];
     case "approval":
       return ["aprovado"];
+    case "comment_children":
+      return ["comentadas", "issues"];
     case "agent": {
       const contract = asRecord(agents.find((a) => a.id === node.agent_id)?.output_schema?.properties);
       return contract ? Object.keys(contract) : ["texto"];

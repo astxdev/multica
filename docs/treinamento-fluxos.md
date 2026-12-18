@@ -252,7 +252,25 @@ Se na Saída aparece `{"texto": "..."}`, puxe com `saida.texto`. Se aparecem out
 
 ---
 
-## 10. Cola rápida
+## 10. Comentar nas issues que um agente criou (ex.: agendar artigos)
+
+Quando um agente cria várias issues (um artigo cada) e você quer acionar outro agente em cada uma depois que terminarem, use o nó **Comentar nas sub-issues**.
+
+Como configurar:
+
+1. No prompt do agente que cria os artigos (ex.: `analista_de_seo`), peça para criar **cada artigo como sub-issue da issue do próprio passo**: `multica issue create --parent <issue deste passo>`. Sem isso o nó não acha as issues e o fluxo falha com uma mensagem explicando.
+2. Ligue o nó **Comentar nas sub-issues** depois desse agente (e antes da saída).
+3. Em **Passo que cria as sub-issues**, escolha o agente do passo 1.
+4. Em **Agente a mencionar**, escolha quem vai agir (ex.: o SEO Writer).
+5. Escreva o comentário, por exemplo: `agende esse artigo para a próxima data que ainda não tiver artigo agendado. Use as credenciais do CMS.` A menção ao agente é colocada na frente sozinha.
+
+O que acontece: o fluxo fica parado nesse nó até **todas** as sub-issues estarem concluídas ou canceladas. Então comenta em cada sub-issue **concluída** (as canceladas são ignoradas) e o agente mencionado recebe uma tarefa em cada uma. Cada issue é comentada uma única vez, mesmo se o servidor reiniciar.
+
+A saída do nó é `{{nos.nome_do_no.saida.comentadas}}` (quantas) e `{{nos.nome_do_no.saida.issues}}` (os ids).
+
+---
+
+## 11. Cola rápida
 
 ```
 ENTRADA

@@ -139,6 +139,20 @@ describe("resolveAgents", () => {
     expect(warnings[0]).toContain(text);
   });
 
+  it("resolves the agent of a comment_children node by name too", () => {
+    const { nodes, warnings } = resolveAgents(
+      [{ id: "agendar", type: "comment_children", field: "analise", agent: "SEO-Analyst-Mavi", prompt: "agende" }],
+      agents,
+    );
+    expect(nodes[0]).toMatchObject({ agent_id: "ag-1", field: "analise" });
+    expect(warnings).toEqual([]);
+  });
+
+  it("accepts comment_children as a node type", () => {
+    const parsed = parse({ nodes: [...graph.nodes.slice(0, 2), { id: "agendar", type: "comment_children", field: "analise" }, graph.nodes[2]], edges: [] });
+    expect(parsed.ok).toBe(true);
+  });
+
   it("does not touch other node types", () => {
     const { nodes, warnings } = resolveAgents([{ id: "c", type: "condition", field: "entrada.x", operator: "exists" }], agents);
     expect(nodes[0]).toMatchObject({ field: "entrada.x", operator: "exists" });

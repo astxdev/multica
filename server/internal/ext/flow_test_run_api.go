@@ -86,6 +86,10 @@ func (g FlowGraph) validateForTest() error {
 			if strings.TrimSpace(n.Field) == "" || !conditionOperators[n.Operator] {
 				return fmt.Errorf("configure o campo e o operador da condição %q", n.ID)
 			}
+		case NodeCommentChildren:
+			if err := g.checkCommentChildren(n); err != nil {
+				return err
+			}
 		default:
 			return fmt.Errorf("tipo de nó desconhecido: %q", n.Type)
 		}
@@ -102,7 +106,7 @@ func (a *API) checkTestGraph(ctx context.Context, w http.ResponseWriter, ws pgty
 		return nil, false
 	}
 	for _, n := range g.Nodes {
-		if n.Type != NodeAgent || n.AgentID == "" {
+		if (n.Type != NodeAgent && n.Type != NodeCommentChildren) || n.AgentID == "" {
 			continue
 		}
 		agentID, err := util.ParseUUID(n.AgentID)
