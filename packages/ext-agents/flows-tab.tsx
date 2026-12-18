@@ -2,7 +2,7 @@
  * @file flows-tab.tsx
  * @description Settings tab that lists the workspace's flows and opens the editor.
  *
- * Responsibility: create, open, duplicate and delete flows (RF-24, RF-29). Copy is pt-BR.
+ * Responsibility: create, import, open, duplicate and delete flows (RF-24, RF-29). Copy is pt-BR.
  * Layer: web (fork package)
  */
 "use client";
@@ -13,6 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { FlowEditor } from "./flow-editor";
+import { FlowImportDialog } from "./flow-import-dialog";
 import { flowsApi, type Flow } from "./flows-api";
 import { extKeys } from "./keys";
 import { Empty, Section, useExtMutation } from "./shared";
@@ -26,6 +27,7 @@ export function FlowsTab({ wsId }: { wsId: string }) {
   const [name, setName] = useState("");
   const [openId, setOpenId] = useState("");
   const [confirmId, setConfirmId] = useState("");
+  const [importing, setImporting] = useState(false);
   const flows = useQuery({ queryKey: extKeys.flows(wsId), queryFn: flowsApi.list });
   const create = useExtMutation(wsId, flowsApi.create);
   const remove = useExtMutation(wsId, flowsApi.remove);
@@ -37,6 +39,7 @@ export function FlowsTab({ wsId }: { wsId: string }) {
       <Section
         title="Fluxos de agentes"
         description="Encadeie agentes, condições e aprovações. Um fluxo publicado pode rodar manualmente, por webhook ou por agenda."
+        action={<Button size="sm" variant="outline" onClick={() => setImporting(true)}>Importar JSON</Button>}
       >
         {flows.data?.length === 0 && <Empty>Nenhum fluxo ainda.</Empty>}
         {flows.data?.map((flow) => (
@@ -68,6 +71,9 @@ export function FlowsTab({ wsId }: { wsId: string }) {
           <Button type="submit" size="sm" disabled={create.isPending}>Criar fluxo</Button>
         </form>
       </Section>
+      {importing && (
+        <FlowImportDialog wsId={wsId} onClose={() => setImporting(false)} onImported={setOpenId} />
+      )}
       {openId !== "" &&
         createPortal(
           <FlowEditor wsId={wsId} flowId={openId} onClose={() => setOpenId("")} />,
