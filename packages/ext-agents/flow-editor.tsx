@@ -55,6 +55,7 @@ const TYPE_LABELS: Record<string, string> = {
   agent: "Agente",
   condition: "Condição",
   approval: "Aprovação humana",
+  comment_children: "Comentar nas sub-issues",
   output: "Saída",
 };
 
@@ -178,6 +179,7 @@ function NodePanel(props: {
   const promptLabel =
     step.type === "agent" ? "Instrução para o agente"
     : step.type === "approval" ? "O que a pessoa vai aprovar"
+    : step.type === "comment_children" ? "Comentário (a menção ao agente é adicionada sozinha)"
     : "Resultado do fluxo";
   return (
     <div className="space-y-4">
@@ -185,9 +187,23 @@ function NodePanel(props: {
         <p className={LABEL}>{TYPE_LABELS[step.type] ?? step.type}</p>
       </div>
       <NodeNameField id={step.id} onRename={props.onRename} />
-      {step.type === "agent" && (
+      {step.type === "comment_children" && (
         <label className={FIELD}>
-          <span className={LABEL}>Agente</span>
+          <span className={LABEL}>Passo que cria as sub-issues</span>
+          <NativeSelect size="sm" value={step.field ?? ""} onChange={(e) => onChange({ field: e.target.value })}>
+            <NativeSelectOption value="">Escolha um passo de agente</NativeSelectOption>
+            {props.graph.nodes.filter((n) => n.type === "agent").map((n) => (
+              <NativeSelectOption key={n.id} value={n.id}>{n.id}</NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <span className="text-caption text-muted-foreground">
+            O fluxo espera todas as sub-issues desse passo terminarem e então comenta em cada uma. O prompt do agente precisa mandar criar cada item como sub-issue da própria issue.
+          </span>
+        </label>
+      )}
+      {(step.type === "agent" || step.type === "comment_children") && (
+        <label className={FIELD}>
+          <span className={LABEL}>{step.type === "agent" ? "Agente" : "Agente a mencionar"}</span>
           <NativeSelect size="sm" value={step.agent_id ?? ""} onChange={(e) => onChange({ agent_id: e.target.value })}>
             <NativeSelectOption value="">Escolha um agente</NativeSelectOption>
             {props.agents.map((a) => (
@@ -196,7 +212,7 @@ function NodePanel(props: {
           </NativeSelect>
         </label>
       )}
-      {(step.type === "agent" || step.type === "approval" || step.type === "output") && (
+      {(step.type === "agent" || step.type === "approval" || step.type === "output" || step.type === "comment_children") && (
         <VariableField
           label={promptLabel}
           mode="template"
@@ -495,7 +511,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "comment_children", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>

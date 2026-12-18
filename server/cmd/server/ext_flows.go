@@ -7,12 +7,17 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/ext"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // startFlowEngine starts the flow executor for the lifetime of the process.
@@ -27,6 +32,9 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 		CancelTask: func(ctx context.Context, taskID pgtype.UUID) error {
 			_, err := tasks.CancelTask(ctx, taskID)
 			return err
+		},
+		CommentOnIssue: func(ctx context.Context, in ext.IssueComment) error {
+			return commentAndMention(ctx, pool, tasks, in)
 		},
 		CreateIssue: func(ctx context.Context, in ext.AgentIssue) (pgtype.UUID, error) {
 			res, err := issues.Create(ctx, service.IssueCreateParams{
@@ -51,4 +59,65 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 		},
 	}
 	go engine.Run(context.Background())
+}
+
+// commentAndMention posts the flow's comment on an issue and wakes the
+// mentioned agent on it, the way an @mention typed by a member would.
+//
+// It is idempotent per (issue, in.Marker): the engine retries a whole node
+// after a crash, so an existing comment is reused and the agent is only
+// enqueued if no task was ever triggered by that comment.
+func commentAndMention(ctx context.Context, pool *pgxpool.Pool, tasks *service.TaskService, in ext.IssueComment) error {
+	issue, err := tasks.Queries.GetIssue(ctx, in.IssueID)
+	if err != nil {
+		return err
+	}
+	var commentID pgtype.UUID
+	err = pool.QueryRow(ctx, `SELECT id FROM comment WHERE issue_id = $1 AND content LIKE '%' || $2 || '%' ORDER BY created_at LIMIT 1`, in.IssueID, in.Marker).Scan(&commentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		comment, cerr := tasks.Queries.CreateComment(ctx, db.CreateCommentParams{
+			IssueID:     in.IssueID,
+			WorkspaceID: in.WorkspaceID,
+			AuthorType:  "member",
+			AuthorID:    in.AuthorID,
+			Content:     in.Content,
+			Type:        "comment",
+		})
+		if cerr != nil {
+			return cerr
+		}
+		commentID = comment.ID
+		tasks.Bus.Publish(events.Event{
+			Type:        protocol.EventCommentCreated,
+			WorkspaceID: util.UUIDToString(in.WorkspaceID),
+			ActorType:   "member",
+			ActorID:     util.UUIDToString(in.AuthorID),
+			Payload: map[string]any{
+				"comment": map[string]any{
+					"id":          util.UUIDToString(comment.ID),
+					"issue_id":    util.UUIDToString(comment.IssueID),
+					"author_type": comment.AuthorType,
+					"author_id":   util.UUIDToString(comment.AuthorID),
+					"content":     comment.Content,
+					"type":        comment.Type,
+					"created_at":  comment.CreatedAt.Time.Format("2006-01-02T15:04:05Z"),
+				},
+				"issue_title":  issue.Title,
+				"issue_status": issue.Status,
+			},
+		})
+	} else if err != nil {
+		return err
+	}
+	var woke bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE trigger_comment_id = $1 AND agent_id = $2)`, commentID, in.AgentID).Scan(&woke); err != nil {
+		return err
+	}
+	if woke {
+		return nil
+	}
+	if _, err := tasks.EnqueueTaskForMention(ctx, issue, in.AgentID, commentID); err != nil && !errors.Is(err, service.ErrDuplicatePendingTask) {
+		return err
+	}
+	return nil
 }

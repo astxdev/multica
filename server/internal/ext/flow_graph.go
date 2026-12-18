@@ -18,6 +18,11 @@ const (
 	NodeCondition = "condition"
 	NodeApproval  = "approval"
 	NodeOutput    = "output"
+	// NodeCommentChildren waits for every sub-issue of an earlier agent step to
+	// finish, then comments on each one mentioning an agent. Config: Field is the
+	// id of the agent node whose issue holds the sub-issues, AgentID the agent
+	// to mention and Prompt the comment text.
+	NodeCommentChildren = "comment_children"
 )
 
 // FlowNode is one step of a flow. Which config fields apply depends on Type.
@@ -84,6 +89,23 @@ func (g FlowGraph) trigger() string {
 	return ""
 }
 
+// checkCommentChildren validates a comment_children node: it needs an agent to
+// mention, a comment text and a source node that is an agent step (only agent
+// steps own an issue that can hold sub-issues).
+func (g FlowGraph) checkCommentChildren(n FlowNode) error {
+	src, ok := g.node(strings.TrimSpace(n.Field))
+	if !ok || src.Type != NodeAgent {
+		return fmt.Errorf("escolha, no nó %q, o passo de agente que cria as sub-issues", n.ID)
+	}
+	if n.AgentID == "" {
+		return fmt.Errorf("escolha o agente que será mencionado no nó %q", n.ID)
+	}
+	if strings.TrimSpace(n.Prompt) == "" {
+		return fmt.Errorf("escreva o comentário do nó %q", n.ID)
+	}
+	return nil
+}
+
 // Validate reports why the graph cannot be published. Messages are shown to
 // the user, so they are in pt-BR (RNF-08).
 func (g FlowGraph) Validate() error {
@@ -113,6 +135,10 @@ func (g FlowGraph) Validate() error {
 		case NodeCondition:
 			if strings.TrimSpace(n.Field) == "" || !conditionOperators[n.Operator] {
 				return fmt.Errorf("configure o campo e o operador da condição %q", n.ID)
+			}
+		case NodeCommentChildren:
+			if err := g.checkCommentChildren(n); err != nil {
+				return err
 			}
 		default:
 			return fmt.Errorf("tipo de nó desconhecido: %q", n.Type)

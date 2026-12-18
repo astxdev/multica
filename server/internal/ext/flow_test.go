@@ -317,3 +317,156 @@ func TestFlowCancelWaitsForAnIssueStillBeingCreated(t *testing.T) {
 		t.Fatalf("the late task must be stopped: %d calls, %v", calls, err)
 	}
 }
+
+// commentGraph is a flow whose second step comments on the sub-issues of the first.
+func commentGraph() FlowGraph {
+	return FlowGraph{
+		Nodes: []FlowNode{
+			{ID: "inicio", Type: NodeTrigger},
+			{ID: "resumo", Type: NodeAgent, AgentID: uuid.NewString(), Prompt: "Planeje"},
+			{ID: "agendar", Type: NodeCommentChildren, Field: "resumo", AgentID: uuid.NewString(), Prompt: "agende esse artigo"},
+			{ID: "fim", Type: NodeOutput},
+		},
+		Edges: []FlowEdge{{Source: "inicio", Target: "resumo"}, {Source: "resumo", Target: "agendar"}, {Source: "agendar", Target: "fim"}},
+	}
+}
+
+func TestCommentChildrenValidate(t *testing.T) {
+	if err := commentGraph().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*FlowGraph){
+		"sem origem":         func(g *FlowGraph) { g.Nodes[2].Field = "" },
+		"origem não agente":  func(g *FlowGraph) { g.Nodes[2].Field = "inicio" },
+		"origem inexistente": func(g *FlowGraph) { g.Nodes[2].Field = "nada" },
+		"sem agente":         func(g *FlowGraph) { g.Nodes[2].AgentID = "" },
+		"sem texto":          func(g *FlowGraph) { g.Nodes[2].Prompt = " " },
+	}
+	for name, mutate := range cases {
+		g := commentGraph()
+		mutate(&g)
+		if g.Validate() == nil {
+			t.Errorf("%s: expected a validation error", name)
+		}
+	}
+}
+
+// seedRows inserts rows that reference a workspace that does not exist, which
+// the foreign keys would refuse, and removes them when the test ends.
+func (h *flowHarness) seedRows(sql string, args ...any) {
+	h.t.Helper()
+	ctx := context.Background()
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestCommentChildrenWaitsThenCommentsOnceEach(t *testing.T) {
+	h := newFlowHarness(t)
+	ctx := context.Background()
+	graph := commentGraph()
+	agent := uuid.New()
+	graph.Nodes[2].AgentID = agent.String()
+	raw, _ := json.Marshal(graph)
+	if _, err := h.pool.Exec(ctx, `UPDATE ext_flow_version SET graph = $2 WHERE workspace_id = $1`, h.ws, raw); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = h.pool.Exec(ctx, `DELETE FROM issue WHERE workspace_id = $1`, h.ws)
+		_, _ = h.pool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agent)
+	})
+	h.seedRows(`INSERT INTO agent (id, workspace_id, name, runtime_mode) VALUES ($1, $2, 'SEO Writer', 'local')`, agent, h.ws)
+
+	var comments []IssueComment
+	h.outcome = TaskOutcome{Status: "completed", Output: `{"ok":true}`}
+	engine := func() *FlowEngine {
+		e := h.engine()
+		e.CommentOnIssue = func(_ context.Context, in IssueComment) error {
+			comments = append(comments, in)
+			return nil
+		}
+		return e
+	}
+	advance := func(n int) {
+		t.Helper()
+		for range n {
+			if err := engine().Advance(ctx, h.run); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	current := func() string {
+		var node string
+		if err := h.pool.QueryRow(ctx, `SELECT current_node FROM ext_flow_run WHERE id = $1`, h.run).Scan(&node); err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+
+	advance(4) // trigger, start the agent, agent completes, reach the comment node
+	if got := current(); got != "agendar" {
+		t.Fatalf("expected to reach agendar, at %q", got)
+	}
+	parent := h.stepIssue()
+	number := 1000 // the step's own issue took a low number; sub-issues need distinct ones
+	child := func(status string) pgtype.UUID {
+		id := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+		number++
+		h.seedRows(`INSERT INTO issue (id, workspace_id, title, status, creator_type, creator_id, parent_issue_id, number) VALUES ($1, $2, 'artigo', $3, 'member', $4, $5, $6)`, id, h.ws, status, uuid.New(), parent, number)
+		return id
+	}
+
+	// No sub-issues at all is a configuration mistake, not something to wait for.
+	advance(1)
+	var status string
+	if err := h.pool.QueryRow(ctx, `SELECT status FROM ext_flow_run WHERE id = $1`, h.run).Scan(&status); err != nil || status != "failed" {
+		t.Fatalf("expected the run to fail without sub-issues, got %q, %v", status, err)
+	}
+	if _, err := h.pool.Exec(ctx, `UPDATE ext_flow_run SET status = 'running', error = '' WHERE id = $1`, h.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `UPDATE ext_flow_node_run SET status = 'running', error = '' WHERE run_id = $1 AND node_id = 'agendar'`, h.run); err != nil {
+		t.Fatal(err)
+	}
+
+	doneA, open, cancelled := child("done"), child("in_progress"), child("cancelled")
+	advance(3)
+	if len(comments) != 0 || current() != "agendar" {
+		t.Fatalf("must wait while a sub-issue is open: %d comments at %q", len(comments), current())
+	}
+	if _, err := h.pool.Exec(ctx, `UPDATE issue SET status = 'done' WHERE id = $1`, open); err != nil {
+		t.Fatal(err)
+	}
+	advance(2)
+	if len(comments) != 2 {
+		t.Fatalf("expected one comment per finished sub-issue (the cancelled one is skipped), got %d", len(comments))
+	}
+	got := map[pgtype.UUID]bool{}
+	for _, c := range comments {
+		got[c.IssueID] = true
+		if c.AgentID != (pgtype.UUID{Bytes: agent, Valid: true}) || !strings.Contains(c.Content, "[@SEO Writer](mention://agent/"+agent.String()+") agende esse artigo") || !strings.Contains(c.Content, c.Marker) {
+			t.Fatalf("unexpected comment: %+v", c)
+		}
+	}
+	if !got[doneA] || !got[open] || got[cancelled] {
+		t.Fatalf("commented on the wrong issues: %v", got)
+	}
+	if current() != "fim" && current() != "" {
+		t.Fatalf("expected the flow to move on, at %q", current())
+	}
+	advance(3)
+	if len(comments) != 2 {
+		t.Fatalf("a finished node must not comment again, got %d", len(comments))
+	}
+}

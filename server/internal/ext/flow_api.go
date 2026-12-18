@@ -269,7 +269,7 @@ func (a *API) publishFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, n := range graph.Nodes {
-		if n.Type != NodeAgent {
+		if n.Type != NodeAgent && n.Type != NodeCommentChildren {
 			continue
 		}
 		agentID, err := util.ParseUUID(n.AgentID)
