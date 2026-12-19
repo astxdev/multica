@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -78,9 +79,68 @@ func validateAndNormalizeResourceRef(resourceType string, ref json.RawMessage) (
 		return validateLocalDirectoryRef(ref)
 	case "link":
 		return validateLinkRef(ref)
+	case "contact":
+		return validateContactRef(ref)
 	default:
 		return nil, fmt.Errorf("unknown resource_type %q", resourceType)
 	}
+}
+
+// contactRef is the JSONB shape stored for resource_type=contact: a person
+// of the client (first name) tied to the phone/WhatsApp number agents use to
+// reach them. A project can hold several, each name bound to its own number.
+type contactRef struct {
+	Name  string `json:"name"`
+	Phone string `json:"phone"`
+}
+
+const (
+	contactNameMaxRunes = 80
+	// E.164 allows up to 15 digits; 10 is the shortest national number with an
+	// area code (Brazil: DDD + 8 digits). Shorter inputs are almost surely typos.
+	contactPhoneMinDigits = 10
+	contactPhoneMaxDigits = 15
+)
+
+// normalizePhone keeps the digits of a phone number and a leading "+".
+// "(11) 99999-8888" becomes "11999998888" and "+55 11 99999-8888" becomes
+// "+5511999998888", so the same number typed two ways is stored one way.
+func normalizePhone(raw string) string {
+	raw = strings.TrimSpace(raw)
+	var b strings.Builder
+	for i, r := range raw {
+		switch {
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '+' && i == 0:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func validateContactRef(ref json.RawMessage) (json.RawMessage, error) {
+	var payload contactRef
+	if err := json.Unmarshal(ref, &payload); err != nil {
+		return nil, fmt.Errorf("invalid contact payload: %w", err)
+	}
+	payload.Name = strings.TrimSpace(payload.Name)
+	if payload.Name == "" {
+		return nil, errors.New("contact: name is required")
+	}
+	if utf8.RuneCountInString(payload.Name) > contactNameMaxRunes {
+		return nil, fmt.Errorf("contact: name must be at most %d characters", contactNameMaxRunes)
+	}
+	payload.Phone = normalizePhone(payload.Phone)
+	digits := strings.TrimPrefix(payload.Phone, "+")
+	if len(digits) < contactPhoneMinDigits || len(digits) > contactPhoneMaxDigits {
+		return nil, fmt.Errorf("contact: phone must have %d to %d digits, including the area code", contactPhoneMinDigits, contactPhoneMaxDigits)
+	}
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 type githubRepoRef struct {

@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1974,5 +1975,36 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 				t.Errorf("brief lost the native-discovery framing:\n%s", out)
 			}
 		})
+	}
+}
+
+func TestFormatProjectResourceContact(t *testing.T) {
+	got := formatProjectResource(ProjectResourceForEnv{
+		ResourceType: "contact",
+		ResourceRef:  json.RawMessage(`{"name":"Maria","phone":"11999998888"}`),
+	})
+	if !strings.Contains(got, "Maria") || !strings.Contains(got, "`11999998888`") {
+		t.Fatalf("contact line must carry the name and its own number: %q", got)
+	}
+}
+
+func TestProjectContextExplainsContacts(t *testing.T) {
+	var b strings.Builder
+	writeProjectContext(&b, TaskContextForEnv{
+		ProjectID:    "p1",
+		ProjectTitle: "Maví",
+		ProjectResources: []ProjectResourceForEnv{
+			{ResourceType: "contact", ResourceRef: json.RawMessage(`{"name":"Maria","phone":"11999998888"}`)},
+			{ResourceType: "contact", ResourceRef: json.RawMessage(`{"name":"João","phone":"+5521988887777"}`)},
+		},
+	})
+	out := b.String()
+	for _, want := range []string{"Maria", "João", "11999998888", "+5521988887777", "first name"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("project context is missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "Client contacts are the people") != 1 {
+		t.Errorf("the contact guidance must appear once, however many contacts there are:\n%s", out)
 	}
 }

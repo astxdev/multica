@@ -357,6 +357,13 @@ func writeProjectContext(b *strings.Builder, ctx TaskContextForEnv) {
 		for _, r := range ctx.ProjectResources {
 			fmt.Fprintf(b, "- %s\n", formatProjectResource(r))
 		}
+		for _, r := range ctx.ProjectResources {
+			if r.ResourceType == "contact" {
+				b.WriteString("\nClient contacts are the people of this project's client, each name tied to its own phone/WhatsApp number. ")
+				b.WriteString("When you write to or answer a client, address them by that first name and only use the number listed next to it.\n")
+				break
+			}
+		}
 		b.WriteString("\nResources are pointers — open them only when relevant to the task. ")
 		b.WriteString("For `github_repo` resources, use `multica repo checkout <url>` to fetch the code. Add `--ref <branch-or-sha>` when a task or handoff names an exact revision.\n\n")
 	} else {

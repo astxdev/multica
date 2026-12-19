@@ -25,6 +25,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { useNavigation } from "../../navigation";
 import { TitleEditor, ContentEditor, type ContentEditorRef } from "../../editor";
 import { PriorityIcon } from "../../issues/components/priority-icon";
+import { ProjectContactsSection } from "./project-contacts-section";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { useProjectArchiveActions } from "./use-project-archive-actions";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
@@ -475,6 +476,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           </p>
         </div>}
       </div>
+
+      {/* Client contacts: first name tied to a phone/WhatsApp number, shared with agents */}
+      <ProjectContactsSection projectId={projectId} />
 
       {/* Resources */}
       <ProjectResourcesSection projectId={projectId} />
