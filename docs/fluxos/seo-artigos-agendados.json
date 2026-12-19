@@ -1,0 +1,41 @@
+{
+  "name": "SEO: artigos agendados no CMS",
+  "nodes": [
+    {
+      "id": "inicio",
+      "type": "trigger"
+    },
+    {
+      "id": "analista_de_seo",
+      "type": "agent",
+      "agent": "seo-analyst-mavi",
+      "prompt": "Você decide a pauta de artigos do blog. Levante as palavras-chave, escolha quantos artigos valem a pena publicar agora, defina o tema e o contexto de cada um.\n\nOrientação extra do gatilho, se houver (pode estar vazia): {{entrada}}\n\nPara CADA artigo, crie uma sub-issue DESTA issue (a issue em que você está rodando agora), atribuída ao agente seo-writer, com o comando:\n\nmultica issue create --parent <id desta issue> --assignee \"seo-writer\" --title \"<título sugerido>\" --description \"<palavra-chave principal, palavras-chave secundárias, volume de busca, intenção de busca, contexto do tema e o roteiro (H2/H3) do artigo>\"\n\nUse sempre --parent com o id desta issue: sem isso o fluxo não encontra os artigos. Não crie nenhuma issue fora dela.\n\nNo fim, responda só com um resumo: quantos artigos criou e o título de cada um."
+    },
+    {
+      "id": "agendar_artigos",
+      "type": "comment_children",
+      "field": "analista_de_seo",
+      "agent": "seo-writer",
+      "prompt": "agende esse artigo para a próxima data que ainda não tiver artigo agendado. Use as credenciais do CMS."
+    },
+    {
+      "id": "fim",
+      "type": "output",
+      "prompt": "{{nos.agendar_artigos.saida.comentadas}} artigos enviados para agendamento."
+    }
+  ],
+  "edges": [
+    {
+      "source": "inicio",
+      "target": "analista_de_seo"
+    },
+    {
+      "source": "analista_de_seo",
+      "target": "agendar_artigos"
+    },
+    {
+      "source": "agendar_artigos",
+      "target": "fim"
+    }
+  ]
+}
