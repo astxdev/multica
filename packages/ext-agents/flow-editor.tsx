@@ -43,6 +43,7 @@ import {
 } from "./flows-api";
 import { extKeys } from "./keys";
 import { useExtMutation } from "./shared";
+import { socialApi, type SocialConnection } from "./social-api";
 import { availableVariables, referenceProblems, type FlowSamples, type FlowVariable } from "./flow-variables";
 import { VariableField } from "./variable-field";
 import { NodeTestDetails, NodeTestResult, StartTestDialog, TestBar } from "./flow-test-run";
@@ -56,8 +57,12 @@ const TYPE_LABELS: Record<string, string> = {
   condition: "Condição",
   approval: "Aprovação humana",
   comment_children: "Comentar nas sub-issues",
+  publish_social: "Publicar no Facebook/Instagram",
   output: "Saída",
 };
+
+const SOCIAL_NODE_HELP =
+  'Depois da aprovação, cada sub-issue não cancelada do passo vira um post. A descrição de cada uma precisa ter um bloco ```json com "legenda" e "publicar_em" (ex.: 2026-12-22T09:00:00-03:00); as imagens são as anexadas à issue. "plataformas" é opcional (["facebook", "instagram"]). No teste passo a passo nada é publicado.';
 
 const STATUS_LABELS: Record<string, string> = {
   running: "rodando",
@@ -169,6 +174,7 @@ function NodeNameField(props: { id: string; onRename: (to: string) => boolean })
 function NodePanel(props: {
   step: FlowNode;
   agents: FlowAgent[];
+  connections: SocialConnection[];
   graph: FlowGraph;
   variables: FlowVariable[];
   onRename: (to: string) => boolean;
@@ -200,6 +206,34 @@ function NodePanel(props: {
             O fluxo espera todas as sub-issues desse passo terminarem e então comenta em cada uma. O prompt do agente precisa mandar criar cada item como sub-issue da própria issue.
           </span>
         </label>
+      )}
+      {step.type === "publish_social" && (
+        <>
+          <label className={FIELD}>
+            <span className={LABEL}>Passo que cria os posts</span>
+            <NativeSelect size="sm" value={step.field ?? ""} onChange={(e) => onChange({ field: e.target.value })}>
+              <NativeSelectOption value="">Escolha um passo de agente</NativeSelectOption>
+              {props.graph.nodes.filter((n) => n.type === "agent").map((n) => (
+                <NativeSelectOption key={n.id} value={n.id}>{n.id}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className={FIELD}>
+            <span className={LABEL}>Conexão (cliente)</span>
+            <NativeSelect size="sm" value={step.value ?? ""} onChange={(e) => onChange({ value: e.target.value })}>
+              <NativeSelectOption value="">Escolha uma conexão</NativeSelectOption>
+              {props.connections.map((c) => (
+                <NativeSelectOption key={c.id} value={c.id}>{c.name}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+            {props.connections.length === 0 && (
+              <span className="text-caption text-warning">Nenhuma conexão ainda: crie uma em Configurações → Redes sociais.</span>
+            )}
+          </label>
+          <p className="text-caption text-muted-foreground">
+            {SOCIAL_NODE_HELP}
+          </p>
+        </>
       )}
       {(step.type === "agent" || step.type === "comment_children") && (
         <label className={FIELD}>
@@ -389,6 +423,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
     [nodes, edges],
   );
   const warnings = useMemo(() => contractWarnings(graph, agents), [graph, agents]);
+  const connections = useQuery({ queryKey: extKeys.socialConnections(wsId), queryFn: socialApi.connections });
   const selected = nodes.find((n) => n.selected);
 
   const onConnect: OnConnect = useCallback((c) => setEdges((all) => addEdge(c, all)), [setEdges]);
@@ -511,7 +546,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "comment_children", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "comment_children", "publish_social", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
@@ -558,6 +593,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               key={selected.id}
               step={selected.data.step}
               agents={agents}
+              connections={connections.data ?? []}
               graph={graph}
               variables={availableVariables(graph, selected.id, agents, samples)}
               onRename={(to) => renameNode(selected.id, to)}

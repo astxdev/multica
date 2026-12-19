@@ -24,7 +24,8 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/internal/handler/workspace.go` | Limpa as tabelas `ext_*` ao excluir o workspace |
 | `server/internal/handler/workspace_delete_manifest_test.go` | Classifica as tabelas `ext_*` no manifesto de exclusão |
 | `server/pkg/agent/claude.go` | Propaga o subtype `error_max_budget_usd` do Claude Code (RF-12) |
-| `server/cmd/server/ext_flows.go` | Arquivo próprio: liga o executor de fluxos ao `IssueService` |
+| `server/cmd/server/ext_flows.go` | Arquivo próprio: liga o executor de fluxos ao `IssueService` e inicia o publicador de redes sociais (`startSocialPublisher`, chamado no `router.go`) |
+| `server/internal/handler/ext_social_media.go` | Arquivo próprio: entrega ao publicador de redes sociais o link público e os bytes dos anexos |
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Método `extRequest` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |

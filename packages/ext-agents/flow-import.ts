@@ -13,7 +13,8 @@
  *   { "nodes": [...], "edges": [...] }                             bare graph
  *
  * Agent nodes may name the agent (`"agent": "seo-analyst-mavi"`) instead of holding a
- * workspace-specific `agent_id`, so the same file imports into any workspace.
+ * workspace-specific `agent_id`, so the same file imports into any workspace. The same goes
+ * for publish_social nodes and their social connection (`"connection": "Cliente X"`).
  *
  * @example
  * const parsed = parseFlowJson(text, "Fluxo importado")
@@ -24,7 +25,7 @@ import type { FlowAgent, FlowGraph, FlowNode } from "./flows-api";
 
 /** Same alphabet the server accepts on publish (flow_graph.go). */
 const NODE_ID = /^[a-z0-9_-]{1,64}$/;
-const NODE_TYPES = new Set(["trigger", "agent", "condition", "approval", "output", "comment_children"]);
+const NODE_TYPES = new Set(["trigger", "agent", "condition", "approval", "output", "comment_children", "publish_social"]);
 /** Mirrors the 1 MiB body limit of PUT /flows/:id, with room for the envelope. */
 const MAX_TEXT_LENGTH = 900_000;
 /** Distance between nodes when the file carries no positions. */
@@ -39,6 +40,8 @@ export type PortableNode = {
   /** Agent name; resolved to an id on import. */
   agent?: string;
   agent_id?: string;
+  /** Social connection name (publish_social); resolved to an id on import. */
+  connection?: string;
   prompt?: string;
   field?: string;
   operator?: string;
@@ -63,6 +66,7 @@ const nodeSchema = z.object({
   position: z.object({ x: z.number(), y: z.number() }).optional(),
   agent: text,
   agent_id: text,
+  connection: text,
   prompt: text,
   field: text,
   operator: text,
@@ -115,7 +119,7 @@ export function parseFlowJson(raw: string, fallbackName: string): ParseResult {
     if (!NODE_ID.test(node.id)) errors.push(`O identificador "${node.id}" só pode ter letras minúsculas, números, _ e -.`);
     else if (ids.has(node.id)) errors.push(`Há mais de um nó com o identificador "${node.id}".`);
     ids.add(node.id);
-    if (!NODE_TYPES.has(node.type)) errors.push(`Tipo de nó desconhecido em "${node.id}": "${node.type}". Use trigger, agent, condition, approval, comment_children ou output.`);
+    if (!NODE_TYPES.has(node.type)) errors.push(`Tipo de nó desconhecido em "${node.id}": "${node.type}". Use trigger, agent, condition, approval, comment_children, publish_social ou output.`);
   }
   if (nodes.length === 0) errors.push("O fluxo não tem nenhum nó.");
   else if (nodes.filter((node) => node.type === "trigger").length !== 1) errors.push("O fluxo precisa de exatamente um nó do tipo trigger.");
@@ -191,10 +195,38 @@ export function resolveAgents(nodes: PortableNode[], agents: Pick<FlowAgent, "id
   return { nodes: resolved, warnings };
 }
 
+/**
+ * Replaces connection names by this workspace's social connection ids.
+ *
+ * @param nodes - Editor-ready nodes (agents already resolved)
+ * @param connections - Social connections of the workspace
+ * @returns The nodes, plus one warning per publish_social node whose connection was not
+ *   found (such a node keeps no connection, so the user picks one in the editor)
+ */
+export function resolveConnections(
+  nodes: (FlowNode & { connection?: string })[],
+  connections: { id: string; name: string }[],
+): { nodes: FlowNode[]; warnings: string[] } {
+  const byName = new Map(connections.map((c) => [c.name.trim().toLowerCase(), c.id]));
+  const known = new Set(connections.map((c) => c.id));
+  const warnings: string[] = [];
+  const resolved = nodes.map(({ connection, ...node }): FlowNode => {
+    if (node.type !== "publish_social") return node;
+    const id = (connection ? byName.get(connection.trim().toLowerCase()) : undefined) ?? (node.value && known.has(node.value) ? node.value : undefined);
+    if (id) return { ...node, value: id };
+    const wanted = connection ? `A conexão "${connection}"` : "Nenhuma conexão";
+    warnings.push(`${wanted} do nó "${node.id}" não foi encontrada neste workspace. Crie em Redes sociais e escolha no editor.`);
+    return { ...node, value: undefined };
+  });
+  return { nodes: resolved, warnings };
+}
+
 /** The writes an import performs; injected so the order and the cleanup can be tested. */
 export type FlowImportDeps = {
   create: (name: string) => Promise<string>;
   agents: (flowId: string) => Promise<Pick<FlowAgent, "id" | "name">[]>;
+  /** Social connections of the workspace; only asked for when a node needs one. */
+  connections?: () => Promise<{ id: string; name: string }[]>;
   save: (flowId: string, name: string, graph: FlowGraph) => Promise<void>;
   remove: (flowId: string) => Promise<void>;
 };
@@ -211,9 +243,14 @@ export type FlowImportDeps = {
 export async function importFlow(doc: FlowDocument, deps: FlowImportDeps): Promise<{ id: string; warnings: string[] }> {
   const id = await deps.create(doc.name);
   try {
-    const { nodes, warnings } = resolveAgents(layoutNodes(doc.nodes, doc.edges), await deps.agents(id));
-    await deps.save(id, doc.name, { nodes, edges: doc.edges });
-    return { id, warnings };
+    const agents = resolveAgents(layoutNodes(doc.nodes, doc.edges), await deps.agents(id));
+    const needsConnection = doc.nodes.some((node) => node.type === "publish_social");
+    const connections = needsConnection && deps.connections ? await deps.connections() : [];
+    const resolved = needsConnection
+      ? resolveConnections(agents.nodes.map((node, i) => ({ ...node, connection: doc.nodes[i]?.connection })), connections)
+      : { nodes: agents.nodes, warnings: [] };
+    await deps.save(id, doc.name, { nodes: resolved.nodes, edges: doc.edges });
+    return { id, warnings: [...agents.warnings, ...resolved.warnings] };
   } catch (error) {
     // Best effort: the original failure is the one worth reporting.
     await deps.remove(id).catch(() => undefined);

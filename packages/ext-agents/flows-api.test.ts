@@ -95,6 +95,15 @@ describe("node rename", () => {
     expect(renameInNode({ id: "agent_1", type: "agent", position }, "agent_1", "pesquisa").id).toBe("pesquisa");
   });
 
+  it.each(["comment_children", "publish_social"])("follows a rename in the source step of a %s node", (type) => {
+    const node = renameInNode({ id: "pub", type, position, field: "agent_1" }, "agent_1", "pesquisa");
+    expect(node.field).toBe("pesquisa");
+    // Another step's id that merely looks similar is left alone.
+    expect(renameInNode({ id: "pub", type, position, field: "agent_10" }, "agent_1", "pesquisa").field).toBe("agent_10");
+    // A condition keeps using dotted paths.
+    expect(renameInNode({ id: "c", type: "condition", position, field: "agent_1" }, "agent_1", "pesquisa").field).toBe("agent_1");
+  });
+
   it("rewrites only the references to the renamed node", () => {
     const node = renameInNode(
       {

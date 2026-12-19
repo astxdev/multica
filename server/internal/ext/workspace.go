@@ -16,7 +16,8 @@ func DeleteWorkspaceData(ctx context.Context, qtx *db.Queries, workspaceID pgtyp
 	for _, table := range []string{"daily_task", "ext_agent_model", "ext_model", "ext_runtime_limit",
 		"ext_agent_guardrail", "ext_guardrail_profile", "ext_workspace_policy", "ext_guardrail_event",
 		"ext_skill_version", "ext_agent_skill_pin", "ext_agent_version", "ext_task_agent_version", "ext_agent_profile",
-		"ext_flow", "ext_flow_version", "ext_service", "ext_flow_run", "ext_flow_node_run"} {
+		"ext_flow", "ext_flow_version", "ext_service", "ext_flow_run", "ext_flow_node_run",
+		"ext_social_connection", "ext_social_post"} {
 		if _, err := qtx.ExtDB().Exec(ctx, "DELETE FROM "+table+" WHERE workspace_id = $1", workspaceID); err != nil {
 			return fmt.Errorf("delete %s: %w", table, err)
 		}

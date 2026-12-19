@@ -155,7 +155,13 @@ export function renameInNode(node: FlowNode, from: string, to: string): FlowNode
       /\{\{(\s*)([^{}\s]+)(\s*)\}\}/g,
       (_match, before: string, ref: string, after: string) => `{{${before}${path(ref)}${after}}}`,
     ),
-    field: node.field === undefined ? undefined : path(node.field),
+    // These two keep the bare id of the agent step they read from in `field`.
+    field:
+      node.field === undefined
+        ? undefined
+        : (node.type === "comment_children" || node.type === "publish_social") && node.field === from
+          ? to
+          : path(node.field),
   };
 }
 

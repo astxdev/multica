@@ -28,6 +28,7 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { importFlow, parseFlowJson } from "./flow-import";
 import { flowsApi } from "./flows-api";
 import { extKeys } from "./keys";
+import { socialApi } from "./social-api";
 
 const FIELD = "block space-y-1";
 const LABEL = "text-caption text-muted-foreground";
@@ -79,6 +80,7 @@ export function FlowImportDialog(props: { wsId: string; onClose: () => void; onI
             if (!detail) throw new Error("O servidor não devolveu o fluxo criado");
             return detail.agents;
           },
+          connections: socialApi.connections,
           save: flowsApi.save,
           remove: flowsApi.remove,
         },
