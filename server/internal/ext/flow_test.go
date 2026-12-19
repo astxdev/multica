@@ -440,12 +440,12 @@ func TestCommentChildrenWaitsThenCommentsOnceEach(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	doneA, open, cancelled := child("done"), child("in_progress"), child("cancelled")
+	doneA, open, cancelled := child("in_review_internal"), child("in_progress"), child("cancelled")
 	advance(3)
 	if len(comments) != 0 || current() != "agendar" {
 		t.Fatalf("must wait while a sub-issue is open: %d comments at %q", len(comments), current())
 	}
-	if _, err := h.pool.Exec(ctx, `UPDATE issue SET status = 'done' WHERE id = $1`, open); err != nil {
+	if _, err := h.pool.Exec(ctx, `UPDATE issue SET status = 'in_review_internal' WHERE id = $1`, open); err != nil {
 		t.Fatal(err)
 	}
 	advance(2)
