@@ -122,6 +122,25 @@
     "local_validate_not_writable": "디렉터리에 쓸 수 없습니다.",
     "local_validate_unsupported": "로컬 디렉터리는 데스크톱 앱에서만 선택할 수 있습니다."
   },
+  "contacts": {
+    "section_header": "고객 연락처",
+    "hint": "이 프로젝트의 모든 작업에서 에이전트에게 컨텍스트로 공유됩니다.",
+    "empty": "연락처가 아직 없습니다.",
+    "add_button": "연락처 추가",
+    "name_placeholder": "이름",
+    "phone_placeholder": "전화 / WhatsApp (지역 번호 포함)",
+    "submit": "추가",
+    "save": "저장",
+    "cancel": "취소",
+    "edit_tooltip": "편집",
+    "remove_tooltip": "제거",
+    "toast_added": "연락처를 추가했습니다",
+    "toast_add_failed": "연락처를 추가하지 못했습니다",
+    "toast_updated": "연락처를 업데이트했습니다",
+    "toast_update_failed": "연락처를 업데이트하지 못했습니다",
+    "toast_removed": "연락처를 제거했습니다",
+    "toast_remove_failed": "연락처를 제거하지 못했습니다"
+  },
   "delete_dialog": {
     "title": "프로젝트 삭제",
     "description": "프로젝트가 삭제됩니다. 태스크는 삭제되지 않지만 프로젝트 연결은 해제됩니다.",

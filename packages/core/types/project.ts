@@ -70,7 +70,7 @@ export interface ListProjectsResponse {
 //   - local_directory: in-place agent execution on a specific daemon,
 //     ref = { local_path, daemon_id, label? }
 //   - link: generic external URL (Drive, Notion, Figma, etc.), ref = { url }
-export type ProjectResourceType = "github_repo" | "local_directory" | "link";
+export type ProjectResourceType = "github_repo" | "local_directory" | "link" | "contact";
 
 export interface GithubRepoResourceRef {
   url: string;
@@ -88,10 +88,18 @@ export interface LinkResourceRef {
   url: string;
 }
 
+/** A person of the client: first name tied to the phone/WhatsApp number agents use. */
+export interface ContactResourceRef {
+  name: string;
+  /** Digits with an optional leading "+", normalized by the server. */
+  phone: string;
+}
+
 export type ProjectResourceRef =
   | GithubRepoResourceRef
   | LocalDirectoryResourceRef
   | LinkResourceRef
+  | ContactResourceRef
   | Record<string, unknown>;
 
 export interface ProjectResource {

@@ -123,6 +123,25 @@
     "local_validate_not_writable": "Directory is not writable.",
     "local_validate_unsupported": "Local directories can only be picked on the desktop app."
   },
+  "contacts": {
+    "section_header": "Client contacts",
+    "hint": "Shared with agents as context for every task in this project.",
+    "empty": "No contacts yet.",
+    "add_button": "Add contact",
+    "name_placeholder": "First name",
+    "phone_placeholder": "Phone / WhatsApp (with area code)",
+    "submit": "Add",
+    "save": "Save",
+    "cancel": "Cancel",
+    "edit_tooltip": "Edit",
+    "remove_tooltip": "Remove",
+    "toast_added": "Contact added",
+    "toast_add_failed": "Failed to add contact",
+    "toast_updated": "Contact updated",
+    "toast_update_failed": "Failed to update contact",
+    "toast_removed": "Contact removed",
+    "toast_remove_failed": "Failed to remove contact"
+  },
   "delete_dialog": {
     "title": "Delete project",
     "description": "This will delete the project. Issues will not be deleted but will be unlinked.",

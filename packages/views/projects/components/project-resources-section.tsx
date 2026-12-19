@@ -82,9 +82,11 @@ export function ProjectResourcesSection({ projectId }: { projectId: string }) {
   const [repoSearch, setRepoSearch] = useState("");
   const [picking, setPicking] = useState(false);
 
-  const { data: resources = [] } = useQuery(
-    projectResourcesOptions(wsId, projectId),
-  );
+  // Client contacts have their own sidebar section (ProjectContactsSection).
+  const { data: resources = [] } = useQuery({
+    ...projectResourcesOptions(wsId, projectId),
+    select: (data) => data.resources.filter((r) => r.resource_type !== "contact"),
+  });
   const createResource = useCreateProjectResource(wsId, projectId);
   const updateResource = useUpdateProjectResource(wsId, projectId);
   const deleteResource = useDeleteProjectResource(wsId, projectId);

@@ -150,6 +150,7 @@ export type {
   GithubRepoResourceRef,
   LocalDirectoryResourceRef,
   LinkResourceRef,
+  ContactResourceRef,
   CreateProjectResourceRequest,
   UpdateProjectResourceRequest,
   ListProjectResourcesResponse,

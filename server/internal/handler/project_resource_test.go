@@ -1245,3 +1245,104 @@ func TestCreateProjectBundledLocalDirectoryDaemonConflict(t *testing.T) {
 		t.Errorf("per-daemon bundle: expected 2 resources, got %d", len(resp.Resources))
 	}
 }
+
+func TestNormalizePhone(t *testing.T) {
+	cases := map[string]string{
+		"(11) 99999-8888":    "11999998888",
+		"+55 11 99999-8888":  "+5511999998888",
+		" 11.99999.8888 ":    "11999998888",
+		"+55 (11) 9999-8888": "+551199998888",
+		"55+11":              "5511", // a plus anywhere but the start is dropped
+		"abc":                "",
+	}
+	for in, want := range cases {
+		if got := normalizePhone(in); got != want {
+			t.Errorf("normalizePhone(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestValidateContactRef(t *testing.T) {
+	ok, err := validateContactRef(json.RawMessage(`{"name":"  Maria ","phone":"(11) 99999-8888"}`))
+	if err != nil {
+		t.Fatalf("valid contact: %v", err)
+	}
+	if string(ok) != `{"name":"Maria","phone":"11999998888"}` {
+		t.Errorf("contact was not normalized: %s", ok)
+	}
+	bad := map[string]string{
+		"missing name":  `{"phone":"11999998888"}`,
+		"blank name":    `{"name":"  ","phone":"11999998888"}`,
+		"missing phone": `{"name":"Maria"}`,
+		"short phone":   `{"name":"Maria","phone":"99998888"}`,
+		"long phone":    `{"name":"Maria","phone":"+5511999998888123"}`,
+		"letters only":  `{"name":"Maria","phone":"telefone"}`,
+		"name too long": `{"name":"` + string(make([]byte, 0)) + `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","phone":"11999998888"}`,
+		"not an object": `"Maria"`,
+	}
+	for name, raw := range bad {
+		if _, err := validateContactRef(json.RawMessage(raw)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+// TestProjectResourceContactLifecycle covers the "client contacts" section of a
+// project: several contacts per project, each name bound to its own number.
+func TestProjectResourceContactLifecycle(t *testing.T) {
+	w := httptest.NewRecorder()
+	testHandler.CreateProject(w, newRequest("POST", "/api/projects?workspace_id="+testWorkspaceID, map[string]any{"title": "Contacts project"}))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateProject: %d %s", w.Code, w.Body.String())
+	}
+	var project ProjectResponse
+	if err := json.NewDecoder(w.Body).Decode(&project); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		r := withURLParam(newRequest("DELETE", "/api/projects/"+project.ID, nil), "id", project.ID)
+		testHandler.DeleteProject(httptest.NewRecorder(), r)
+	}()
+
+	add := func(name, phone string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := newRequest("POST", "/api/projects/"+project.ID+"/resources", map[string]any{
+			"resource_type": "contact",
+			"resource_ref":  map[string]any{"name": name, "phone": phone},
+		})
+		testHandler.CreateProjectResource(w, withURLParam(req, "id", project.ID))
+		return w
+	}
+	if w := add("Maria", "(11) 99999-8888"); w.Code != http.StatusCreated {
+		t.Fatalf("first contact: %d %s", w.Code, w.Body.String())
+	}
+	// The same person typed with a different mask is the same contact.
+	if w := add("Maria", "11 99999 8888"); w.Code == http.StatusCreated {
+		t.Errorf("a duplicate contact must be rejected, got %d", w.Code)
+	}
+	// A second person, with another number, is the point of the feature.
+	if w := add("João", "+55 21 98888-7777"); w.Code != http.StatusCreated {
+		t.Fatalf("second contact: %d %s", w.Code, w.Body.String())
+	}
+	if w := add("Ana", "123"); w.Code != http.StatusBadRequest {
+		t.Errorf("an invalid phone must be 400, got %d", w.Code)
+	}
+
+	w = httptest.NewRecorder()
+	testHandler.ListProjectResources(w, withURLParam(newRequest("GET", "/api/projects/"+project.ID+"/resources", nil), "id", project.ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body.String())
+	}
+	var listed struct {
+		Resources []ProjectResourceResponse `json:"resources"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Resources) != 2 {
+		t.Fatalf("expected 2 contacts, got %d", len(listed.Resources))
+	}
+	if got := string(listed.Resources[1].ResourceRef); got != `{"name":"João","phone":"+5521988887777"}` {
+		t.Errorf("stored ref: %s", got)
+	}
+}

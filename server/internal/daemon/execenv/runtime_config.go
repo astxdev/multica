@@ -142,6 +142,13 @@ func formatProjectResource(r ProjectResourceForEnv) string {
 			out += " — " + label
 		}
 		return out
+	case "contact":
+		var payload struct {
+			Name  string `json:"name"`
+			Phone string `json:"phone"`
+		}
+		_ = json.Unmarshal(r.ResourceRef, &payload)
+		return fmt.Sprintf("**Client contact**: %s — phone/WhatsApp `%s`", payload.Name, payload.Phone)
 	default:
 		ref := string(r.ResourceRef)
 		if ref == "" {

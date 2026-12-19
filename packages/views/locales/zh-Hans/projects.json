@@ -122,6 +122,25 @@
     "local_validate_not_writable": "目录不可写。",
     "local_validate_unsupported": "本地目录仅能在桌面端选择。"
   },
+  "contacts": {
+    "section_header": "客户联系人",
+    "hint": "会作为上下文分享给该项目中每个任务的 agent。",
+    "empty": "还没有联系人。",
+    "add_button": "添加联系人",
+    "name_placeholder": "名字",
+    "phone_placeholder": "电话 / WhatsApp（含区号）",
+    "submit": "添加",
+    "save": "保存",
+    "cancel": "取消",
+    "edit_tooltip": "编辑",
+    "remove_tooltip": "移除",
+    "toast_added": "已添加联系人",
+    "toast_add_failed": "添加联系人失败",
+    "toast_updated": "已更新联系人",
+    "toast_update_failed": "更新联系人失败",
+    "toast_removed": "已移除联系人",
+    "toast_remove_failed": "移除联系人失败"
+  },
   "delete_dialog": {
     "title": "删除项目",
     "description": "将删除这个项目。任务不会被删除，只会从项目中解除关联。",

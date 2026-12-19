@@ -122,6 +122,25 @@
     "local_validate_not_writable": "ディレクトリに書き込めません。",
     "local_validate_unsupported": "ローカルディレクトリはデスクトップアプリでのみ選択できます。"
   },
+  "contacts": {
+    "section_header": "顧客の連絡先",
+    "hint": "このプロジェクトのすべてのタスクで、エージェントにコンテキストとして共有されます。",
+    "empty": "連絡先はまだありません。",
+    "add_button": "連絡先を追加",
+    "name_placeholder": "名",
+    "phone_placeholder": "電話 / WhatsApp（市外局番を含む）",
+    "submit": "追加",
+    "save": "保存",
+    "cancel": "キャンセル",
+    "edit_tooltip": "編集",
+    "remove_tooltip": "削除",
+    "toast_added": "連絡先を追加しました",
+    "toast_add_failed": "連絡先を追加できませんでした",
+    "toast_updated": "連絡先を更新しました",
+    "toast_update_failed": "連絡先を更新できませんでした",
+    "toast_removed": "連絡先を削除しました",
+    "toast_remove_failed": "連絡先を削除できませんでした"
+  },
   "delete_dialog": {
     "title": "プロジェクトを削除",
     "description": "プロジェクトが削除されます。タスクは削除されませんが、リンクが解除されます。",
