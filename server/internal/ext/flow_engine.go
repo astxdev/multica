@@ -326,9 +326,22 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	return e.fail(ctx, tx, runID, current, "tipo de nó desconhecido")
 }
 
+// subIssueFinished reports whether the agent is done with a sub-issue. Agents
+// here hand their work over in review (in_review_internal, or in_review once a
+// person looks at it) instead of closing the issue, so review counts as finished
+// together with done and cancelled. Only backlog, todo, in_progress and blocked
+// keep the node waiting.
+func subIssueFinished(status string) bool {
+	switch status {
+	case "done", "cancelled", "in_review_internal", "in_review":
+		return true
+	}
+	return false
+}
+
 // commentChildren runs a comment_children node. It waits (returning nil, so the
-// next tick looks again) until every sub-issue of the source step is done or
-// cancelled, then comments on each finished one, mentioning the node's agent.
+// next tick looks again) until every sub-issue of the source step is finished
+// (see subIssueFinished), then comments on each one that was not cancelled, mentioning the node's agent.
 //
 // The run row stays locked for the whole call, so two server replicas cannot
 // comment twice; CommentOnIssue is idempotent for the case where a crash
@@ -361,7 +374,7 @@ func (e *FlowEngine) commentChildren(ctx context.Context, tx pgx.Tx, runID, node
 		return e.fail(ctx, tx, runID, node.ID, fmt.Sprintf("o passo %q não criou sub-issues: peça no prompt dele para criar cada item como sub-issue da própria issue (multica issue create --parent)", node.Field))
 	}
 	for _, c := range children {
-		if c.Status != "done" && c.Status != "cancelled" {
+		if !subIssueFinished(c.Status) {
 			return nil // still being worked on
 		}
 	}
@@ -381,8 +394,8 @@ func (e *FlowEngine) commentChildren(ctx context.Context, tx pgx.Tx, runID, node
 	content := fmt.Sprintf("[@%s](mention://agent/%s) %s\n\n<!-- %s -->", agentName, util.UUIDToString(agentID), text, marker)
 	commented := []string{}
 	for _, c := range children {
-		if c.Status != "done" {
-			continue // cancelled: there is nothing to schedule
+		if c.Status == "cancelled" {
+			continue // nothing to schedule
 		}
 		if err := e.CommentOnIssue(ctx, IssueComment{WorkspaceID: ws, IssueID: c.ID, AgentID: agentID, AuthorID: createdBy, Content: content, Marker: marker}); err != nil {
 			return fmt.Errorf("comment on %s: %w", util.UUIDToString(c.ID), err)

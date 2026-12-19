@@ -264,7 +264,7 @@ Como configurar:
 4. Em **Agente a mencionar**, escolha quem vai agir (ex.: o SEO Writer).
 5. Escreva o comentário, por exemplo: `agende esse artigo para a próxima data que ainda não tiver artigo agendado. Use as credenciais do CMS.` A menção ao agente é colocada na frente sozinha.
 
-O que acontece: o fluxo fica parado nesse nó até **todas** as sub-issues estarem concluídas ou canceladas. Então comenta em cada sub-issue **concluída** (as canceladas são ignoradas) e o agente mencionado recebe uma tarefa em cada uma. Cada issue é comentada uma única vez, mesmo se o servidor reiniciar.
+O que acontece: o fluxo fica parado nesse nó até **todas** as sub-issues terminarem, ou seja, estarem em *Em revisão (interna)*, *Em revisão*, *Concluída* ou *Cancelada*. Enquanto alguma estiver em backlog, a fazer, em andamento ou bloqueada, ele espera. Então comenta em cada sub-issue que não foi cancelada e o agente mencionado recebe uma tarefa em cada uma. Cada issue é comentada uma única vez, mesmo se o servidor reiniciar.
 
 A saída do nó é `{{nos.nome_do_no.saida.comentadas}}` (quantas) e `{{nos.nome_do_no.saida.issues}}` (os ids).
 
