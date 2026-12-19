@@ -128,7 +128,7 @@
     "empty": "連絡先はまだありません。",
     "add_button": "連絡先を追加",
     "name_placeholder": "名",
-    "phone_placeholder": "電話 / WhatsApp（市外局番を含む）",
+    "phone_placeholder": "電話 / WhatsApp（例：5531971304754）",
     "submit": "追加",
     "save": "保存",
     "cancel": "キャンセル",

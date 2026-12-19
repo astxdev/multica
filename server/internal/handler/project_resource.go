@@ -88,7 +88,7 @@ func validateAndNormalizeResourceRef(resourceType string, ref json.RawMessage) (
 
 // contactRef is the JSONB shape stored for resource_type=contact: a person
 // of the client (first name) tied to the phone/WhatsApp number agents use to
-// reach them. A project can hold several, each name bound to its own number.
+// reach them (canonical form, see normalizePhone). A project can hold several, each name bound to its own number.
 type contactRef struct {
 	Name  string `json:"name"`
 	Phone string `json:"phone"`
@@ -102,21 +102,32 @@ const (
 	contactPhoneMaxDigits = 15
 )
 
-// normalizePhone keeps the digits of a phone number and a leading "+".
-// "(11) 99999-8888" becomes "11999998888" and "+55 11 99999-8888" becomes
-// "+5511999998888", so the same number typed two ways is stored one way.
+// brazilCountryCode is the calling code assumed for numbers typed without one.
+const brazilCountryCode = "55"
+
+// normalizePhone returns the canonical form of a phone number: digits only,
+// country code included, no "+" (the format WhatsApp links and APIs use).
+//
+// A number typed with a leading "+" keeps whatever country it names. One typed
+// without it and with 10 or 11 digits is a Brazilian national number (DDD plus
+// 8 or 9 digits) and gets 55 in front. Anything longer is assumed to already
+// carry its country code. So "(31) 97130-4754", "31971304754", "+55 31 97130-4754"
+// and "5531971304754" all become "5531971304754", which is also what makes the
+// duplicate check work across the different ways of typing one number.
 func normalizePhone(raw string) string {
 	raw = strings.TrimSpace(raw)
+	international := strings.HasPrefix(raw, "+")
 	var b strings.Builder
-	for i, r := range raw {
-		switch {
-		case r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r == '+' && i == 0:
+	for _, r := range raw {
+		if r >= '0' && r <= '9' {
 			b.WriteRune(r)
 		}
 	}
-	return b.String()
+	digits := b.String()
+	if !international && (len(digits) == 10 || len(digits) == 11) {
+		return brazilCountryCode + digits
+	}
+	return digits
 }
 
 func validateContactRef(ref json.RawMessage) (json.RawMessage, error) {
@@ -132,9 +143,15 @@ func validateContactRef(ref json.RawMessage) (json.RawMessage, error) {
 		return nil, fmt.Errorf("contact: name must be at most %d characters", contactNameMaxRunes)
 	}
 	payload.Phone = normalizePhone(payload.Phone)
-	digits := strings.TrimPrefix(payload.Phone, "+")
+	digits := payload.Phone
 	if len(digits) < contactPhoneMinDigits || len(digits) > contactPhoneMaxDigits {
 		return nil, fmt.Errorf("contact: phone must have %d to %d digits, including the area code", contactPhoneMinDigits, contactPhoneMaxDigits)
+	}
+	// 55 is only Brazil's code, and a Brazilian number is 55 + DDD + 8 or 9
+	// digits: any other length is a typo, caught here instead of failing later
+	// when an agent tries to message it.
+	if strings.HasPrefix(digits, brazilCountryCode) && len(digits) != 12 && len(digits) != 13 {
+		return nil, errors.New("contact: a Brazilian number (55) must be 55 + DDD + 8 or 9 digits, e.g. 5531971304754")
 	}
 	out, err := json.Marshal(payload)
 	if err != nil {

@@ -1248,12 +1248,18 @@ func TestCreateProjectBundledLocalDirectoryDaemonConflict(t *testing.T) {
 
 func TestNormalizePhone(t *testing.T) {
 	cases := map[string]string{
-		"(11) 99999-8888":    "11999998888",
-		"+55 11 99999-8888":  "+5511999998888",
-		" 11.99999.8888 ":    "11999998888",
-		"+55 (11) 9999-8888": "+551199998888",
-		"55+11":              "5511", // a plus anywhere but the start is dropped
+		// One Brazilian mobile number, typed every way people type it.
+		"(31) 97130-4754":    "5531971304754",
+		"31971304754":        "5531971304754",
+		"+55 31 97130-4754":  "5531971304754",
+		"5531971304754":      "5531971304754",
+		"55 (31) 97130-4754": "5531971304754",
+		" 31.97130.4754 ":    "5531971304754",
+		"(31) 3333-4444":     "553133334444", // landline: 10 digits
+		"+1 415 555 2671":    "14155552671",  // "+" keeps the foreign country
+		"+351 912 345 678":   "351912345678",
 		"abc":                "",
+		"55+31":              "5531", // a plus anywhere but the start means nothing
 	}
 	for in, want := range cases {
 		if got := normalizePhone(in); got != want {
@@ -1267,7 +1273,7 @@ func TestValidateContactRef(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid contact: %v", err)
 	}
-	if string(ok) != `{"name":"Maria","phone":"11999998888"}` {
+	if string(ok) != `{"name":"Maria","phone":"5511999998888"}` {
 		t.Errorf("contact was not normalized: %s", ok)
 	}
 	bad := map[string]string{
@@ -1277,6 +1283,8 @@ func TestValidateContactRef(t *testing.T) {
 		"short phone":   `{"name":"Maria","phone":"99998888"}`,
 		"long phone":    `{"name":"Maria","phone":"+5511999998888123"}`,
 		"letters only":  `{"name":"Maria","phone":"telefone"}`,
+		"55 too long":   `{"name":"Maria","phone":"55319713047546"}`,
+		"55 too short":  `{"name":"Maria","phone":"+5531971304"}`,
 		"name too long": `{"name":"` + string(make([]byte, 0)) + `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","phone":"11999998888"}`,
 		"not an object": `"Maria"`,
 	}
@@ -1316,13 +1324,20 @@ func TestProjectResourceContactLifecycle(t *testing.T) {
 	if w := add("Maria", "(11) 99999-8888"); w.Code != http.StatusCreated {
 		t.Fatalf("first contact: %d %s", w.Code, w.Body.String())
 	}
-	// The same person typed with a different mask is the same contact.
-	if w := add("Maria", "11 99999 8888"); w.Code == http.StatusCreated {
+	// The same person typed with a different mask, or with the country code, is the same contact.
+	if w := add("Maria", "5511999998888"); w.Code == http.StatusCreated {
 		t.Errorf("a duplicate contact must be rejected, got %d", w.Code)
 	}
 	// A second person, with another number, is the point of the feature.
 	if w := add("João", "+55 21 98888-7777"); w.Code != http.StatusCreated {
 		t.Fatalf("second contact: %d %s", w.Code, w.Body.String())
+	}
+	// The format the user types most: country code + DDD + number, no symbols.
+	if w := add("Beatriz", "5531971304754"); w.Code != http.StatusCreated {
+		t.Fatalf("number with country code: %d %s", w.Code, w.Body.String())
+	}
+	if w := add("Beatriz", "(31) 97130-4754"); w.Code == http.StatusCreated {
+		t.Errorf("the same contact typed without the country code must be a duplicate, got %d", w.Code)
 	}
 	if w := add("Ana", "123"); w.Code != http.StatusBadRequest {
 		t.Errorf("an invalid phone must be 400, got %d", w.Code)
@@ -1339,10 +1354,10 @@ func TestProjectResourceContactLifecycle(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Resources) != 2 {
-		t.Fatalf("expected 2 contacts, got %d", len(listed.Resources))
+	if len(listed.Resources) != 3 {
+		t.Fatalf("expected 3 contacts, got %d", len(listed.Resources))
 	}
-	if got := string(listed.Resources[1].ResourceRef); got != `{"name":"João","phone":"+5521988887777"}` {
+	if got := string(listed.Resources[1].ResourceRef); got != `{"name":"João","phone":"5521988887777"}` {
 		t.Errorf("stored ref: %s", got)
 	}
 }
