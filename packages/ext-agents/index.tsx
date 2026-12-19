@@ -12,7 +12,7 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Cpu, History, ShieldCheck, Users, Workflow } from "lucide-react";
+import { Activity, Cpu, History, Share2, ShieldCheck, Users, Workflow } from "lucide-react";
 import { FlowsTab } from "./flows-tab";
 import { AgentCardsTab } from "./agent-cards-tab";
 import { RunsTab, SkillVersionsTab } from "./versions-tabs";
@@ -20,6 +20,7 @@ import { GuardrailsTab } from "./guardrails-tab";
 import { extApi } from "./api";
 import { extKeys } from "./keys";
 import { ExtSettingsTab } from "./settings-tab";
+import { SocialTab } from "./social-tab";
 
 export { ExtHelpWidget } from "./help-widget";
 export { ExtAgentImportButton } from "./agent-import-dialog";
@@ -83,6 +84,12 @@ export function useExtSettingsTabs(wsId: string) {
         label: "Fluxos",
         icon: Workflow,
         content: <FlowsTab wsId={wsId} />,
+      });
+      tabs.push({
+        value: "ext-social",
+        label: "Redes sociais",
+        icon: Share2,
+        content: <SocialTab wsId={wsId} />,
       });
     }
     return tabs;

@@ -249,6 +249,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.TaskService.SkillVersions = h.Versions
 	// FORK: flow executor (RF-28). Agent steps are ordinary issues assigned to the agent.
 	startFlowEngine(pool, opts.FeatureFlags, h.IssueService, h.TaskService)
+	startSocialPublisher(pool, opts.FeatureFlags, h)
 	// FORK: per-runtime parallelism limit (RF-06).
 	h.TaskService.ClaimGuard = (&ext.RuntimeLimiter{Flags: opts.FeatureFlags}).Check
 	h.TaskService.Metrics = opts.BusinessMetrics

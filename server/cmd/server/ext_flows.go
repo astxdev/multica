@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/ext"
+	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/db/generated"
@@ -59,6 +61,28 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 		},
 	}
 	go engine.Run(context.Background())
+}
+
+// startSocialPublisher starts the worker that sends queued posts to Facebook and
+// Instagram. It does nothing while the ext_flows flag is off or EXT_SECRETS_KEY
+// is not set (without the key no token can have been stored either).
+func startSocialPublisher(pool *pgxpool.Pool, flags *featureflag.Service, media *handler.Handler) {
+	if pool == nil || flags == nil || media == nil || !flags.IsEnabled(context.Background(), ext.FlagFlows, false) {
+		return
+	}
+	box, err := ext.SecretBoxFromEnv()
+	if err != nil {
+		slog.Info("social: publisher disabled", "reason", err.Error())
+		return
+	}
+	publisher := &ext.SocialPublisher{
+		Pool:      pool,
+		Meta:      ext.NewMeta(),
+		Secrets:   box,
+		MediaURL:  media.SocialMediaURL,
+		MediaData: media.SocialMediaData,
+	}
+	go publisher.Run(context.Background())
 }
 
 // commentAndMention posts the flow's comment on an issue and wakes the

@@ -65,6 +65,8 @@ type FlowEngine struct {
 	// CancelTask stops one agent task, including a run in progress on a daemon.
 	// Injected by the router, like CreateIssue.
 	CancelTask func(ctx context.Context, taskID pgtype.UUID) error
+	// Now returns the current time; tests replace it. Defaults to time.Now.
+	Now func() time.Time
 }
 
 // Run ticks the executor until ctx is cancelled.
@@ -299,6 +301,9 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	case NodeCommentChildren:
 		return e.commentChildren(ctx, tx, runID, nodeRunID, ws, createdBy, node, scope, graph.next(current, ""))
 
+	case NodePublishSocial:
+		return e.publishSocial(ctx, tx, runID, nodeRunID, ws, node, graph.next(current, ""))
+
 	case NodeAgent:
 		agentID, err := util.ParseUUID(node.AgentID)
 		if err != nil {
@@ -350,33 +355,15 @@ func (e *FlowEngine) commentChildren(ctx context.Context, tx pgx.Tx, runID, node
 	if e.CommentOnIssue == nil {
 		return e.fail(ctx, tx, runID, node.ID, "o servidor não está configurado para comentar em issues")
 	}
-	var sourceIssue pgtype.UUID
-	err := tx.QueryRow(ctx, `SELECT issue_id FROM ext_flow_node_run WHERE run_id = $1 AND node_id = $2 AND status = 'completed'`, runID, node.Field).Scan(&sourceIssue)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !sourceIssue.Valid) {
-		return e.fail(ctx, tx, runID, node.ID, fmt.Sprintf("o passo %q ainda não rodou ou não tem issue", node.Field))
-	}
+	children, failure, err := sourceChildren(ctx, tx, runID, ws, node.Field)
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, status FROM issue WHERE workspace_id = $1 AND parent_issue_id = $2 ORDER BY created_at, id`, ws, sourceIssue)
-	if err != nil {
-		return fmt.Errorf("list sub-issues: %w", err)
+	if failure != "" {
+		return e.fail(ctx, tx, runID, node.ID, failure)
 	}
-	type child struct {
-		ID     pgtype.UUID
-		Status string
-	}
-	children, err := pgx.CollectRows(rows, pgx.RowToStructByPos[child])
-	if err != nil {
-		return fmt.Errorf("read sub-issues: %w", err)
-	}
-	if len(children) == 0 {
-		return e.fail(ctx, tx, runID, node.ID, fmt.Sprintf("o passo %q não criou sub-issues: peça no prompt dele para criar cada item como sub-issue da própria issue (multica issue create --parent)", node.Field))
-	}
-	for _, c := range children {
-		if !subIssueFinished(c.Status) {
-			return nil // still being worked on
-		}
+	if !childrenFinished(children) {
+		return nil // still being worked on
 	}
 	agentID, err := util.ParseUUID(node.AgentID)
 	if err != nil {

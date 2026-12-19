@@ -28,6 +28,8 @@ type API struct {
 	Flags *featureflag.Service
 	// NextRun computes the next fire time of a cron expression (flow schedules).
 	NextRun func(cron, timezone string) (time.Time, error)
+	// Meta is the Graph API client for social connections; defaults to production.
+	Meta *Meta
 }
 
 // Model is a catalog entry (RF-01).
@@ -71,6 +73,7 @@ func (a *API) Mount(r chi.Router, guards ...func(http.Handler) http.Handler) {
 		a.mountVersions(r)
 		a.mountAgentCards(r)
 		a.mountFlows(r)
+		a.mountSocial(r)
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireFlag(FlagModelGateway))
 			r.Get("/models", a.listModels)

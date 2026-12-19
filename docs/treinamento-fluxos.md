@@ -270,7 +270,61 @@ A saída do nó é `{{nos.nome_do_no.saida.comentadas}}` (quantas) e `{{nos.nome
 
 ---
 
-## 11. Cola rápida
+## 11. Publicar no Facebook e no Instagram
+
+O nó **Publicar no Facebook/Instagram** pega os posts que um agente criou como sub-issues e os coloca na fila de publicação. Ele não usa agente: fala direto com a API da Meta.
+
+### Antes de tudo (uma vez)
+
+1. No servidor, defina `EXT_SECRETS_KEY` (32 caracteres ou mais; `openssl rand -hex 32`). É a chave que criptografa os tokens. Se perdê-la ou trocá-la, recrie as conexões.
+2. O servidor precisa ter `MULTICA_PUBLIC_URL` com o endereço público em **https**. O Instagram só publica imagem que a Meta consegue baixar.
+3. Em **Configurações → Redes sociais → Nova conexão**, cole o token de acesso da Página do Facebook do cliente. O Instagram ligado à Página é encontrado sozinho. Clique em **Testar** para confirmar.
+
+O token precisa das permissões `pages_manage_posts`, `pages_read_engagement` e `pages_show_list` (Facebook) e `instagram_basic` e `instagram_content_publish` (Instagram). O Instagram precisa ser conta profissional ligada à Página.
+
+### Como o nó lê cada post
+
+Cada sub-issue **não cancelada** do passo escolhido vira um post. O nó lê:
+
+- **Texto e horário**: um bloco `json` na descrição da sub-issue:
+
+  ```json
+  {
+    "legenda": "Texto do post, com hashtags",
+    "publicar_em": "2026-12-22T09:00:00-03:00",
+    "plataformas": ["facebook", "instagram"]
+  }
+  ```
+
+  `publicar_em` precisa ter o fuso (`-03:00`). `plataformas` é opcional: sem ele vai para tudo que a conexão tem. `imagens` (opcional) aceita URLs https públicas extras.
+- **Imagens**: os arquivos de imagem **anexados à issue ou aos comentários dela**, na ordem em que foram anexados. Uma imagem é um post simples; de 2 a 10 viram carrossel. O designer anexa com `multica issue comment add <issue> --content "Arte pronta" --attachment ./arte.jpg`.
+
+Exporte a arte do Figma em **JPG**. O Instagram não aceita PNG de forma confiável.
+
+### Reprovar um post
+
+Cancele a sub-issue dele antes de aprovar o lote. O nó ignora sub-issues canceladas.
+
+### O que acontece depois
+
+| | Facebook | Instagram |
+| --- | --- | --- |
+| Como agenda | A Meta guarda o post e publica na hora (de 10 minutos a 30 dias à frente) | O servidor guarda o post e publica no horário marcado (a API não agenda) |
+| Atraso possível | nenhum | até cerca de 30 segundos |
+
+O nó completa assim que os posts entram na fila. Quem acompanha o resultado é a lista **Posts**, na mesma aba de Redes sociais: *na fila*, *agendado na Meta*, *publicado* ou *falhou* (com o motivo e o botão **Tentar de novo**). Falhas temporárias da Meta são tentadas de novo sozinhas, até 5 vezes. Token expirado não: troque o token em **Editar** e os posts que falharam por isso voltam para a fila.
+
+Se algum post estiver incompleto (sem bloco, sem imagem para o Instagram, horário que já passou), o nó **falha sem enfileirar nenhum** e a mensagem diz qual issue corrigir. Corrija e use **Tentar de novo** na execução.
+
+O **teste passo a passo nunca publica**: o nó só valida e mostra o que seria enviado.
+
+A saída do nó é `{{nos.nome_do_no.saida.enfileirados}}` (quantos envios) e `{{nos.nome_do_no.saida.posts}}`.
+
+Um exemplo completo, com pesquisa de notícias, arte e aprovação, está em `docs/fluxos/social-media-semanal.json`. No import, `"connection": "Cliente X"` é resolvido pelo nome da conexão.
+
+---
+
+## 12. Cola rápida
 
 ```
 ENTRADA

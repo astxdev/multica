@@ -1,0 +1,90 @@
+{
+  "name": "Social media semanal – CLIENTE_X",
+  "nodes": [
+    {
+      "id": "gatilho",
+      "type": "trigger"
+    },
+    {
+      "id": "contexto_cliente",
+      "type": "agent",
+      "agent": "social-media",
+      "prompt": "Analise o social-media do cliente CLIENTE_X (Instagram e Facebook): últimos 30 posts, tom de voz, pilares de conteúdo, formatos e o que teve mais engajamento.\n\nResponda SOMENTE com um JSON, sem texto antes ou depois:\n{\"tom_de_voz\":\"string\",\"pilares\":[\"string\"],\"o_que_performou\":[\"string\"],\"temas_recentes\":[\"string\"],\"evitar\":[\"string\"]}"
+    },
+    {
+      "id": "noticias",
+      "type": "agent",
+      "agent": "rss-news-curator",
+      "prompt": "Busque notícias da última semana relevantes para o setor de CLIENTE_X e para o público dele.\n\nPilares do cliente: {{nos.contexto_cliente.saida.pilares}}\nTemas recentes (não repita): {{nos.contexto_cliente.saida.temas_recentes}}\n\nResponda SOMENTE com um JSON:\n{\"noticias\":[{\"titulo\":\"string\",\"fonte\":\"string\",\"link\":\"string\",\"por_que_importa\":\"string\",\"angulo_para_o_cliente\":\"string\"}]}\nMáximo de 8 itens, só fontes confiáveis e com link verificável."
+    },
+    {
+      "id": "momento_cliente",
+      "type": "agent",
+      "agent": "estrategista-de-conteudo",
+      "prompt": "Pense no momento de CLIENTE_X: sazonalidade, datas comemorativas da semana que começa na próxima segunda, fase do negócio e o que está em pauta no setor.\n\nContexto do perfil: {{nos.contexto_cliente.saida}}\nNotícias: {{nos.noticias.saida}}\n\nEscolha de 5 a 7 pautas para a semana, equilibrando os pilares. Para cada uma, explique a reflexão por trás (por que agora, por que para este público). Notícia só entra se tiver relação real com o cliente.\n\nResponda SOMENTE com um JSON:\n{\"pautas\":[{\"tema\":\"string\",\"pilar\":\"string\",\"reflexao\":\"string\",\"fonte_link\":\"string ou vazio\",\"formato\":\"post|carrossel|reels\"}]}"
+    },
+    {
+      "id": "propostas",
+      "type": "agent",
+      "agent": "copywriter",
+      "prompt": "Transforme cada pauta em uma proposta de post para CLIENTE_X, na voz do cliente: {{nos.contexto_cliente.saida.tom_de_voz}}\n\nPautas: {{nos.momento_cliente.saida.pautas}}\n\nCrie CADA post como sub-issue DESTA issue (a issue em que você está rodando agora): `multica issue create --parent <id desta issue> --title \"<tema>\" --description \"<descrição>\"`. Sem --parent o fluxo não encontra os posts.\n\nA descrição de cada sub-issue tem duas partes:\n1. Brief da arte em texto livre: formato (post, carrossel ou reels), texto do card ou de cada slide, referência visual e a fonte da notícia, se houver.\n2. Um bloco ```json com EXATAMENTE estes campos, e nada mais dentro dele:\n```json\n{\"legenda\": \"legenda final, com CTA e hashtags\", \"publicar_em\": \"2026-12-22T09:00:00-03:00\", \"plataformas\": [\"facebook\", \"instagram\"]}\n```\n\"publicar_em\" é a data e a hora sugeridas, nos próximos 7 dias, sempre com o fuso (-03:00). Não publique nada e não anexe imagem: a arte vem no próximo passo."
+    },
+    {
+      "id": "arte",
+      "type": "comment_children",
+      "field": "propostas",
+      "agent": "cliente-social-editorial",
+      "prompt": "crie a arte deste post no Figma seguindo o brief e exporte em JPG (o Instagram não aceita PNG de forma confiável). Depois anexe o arquivo aqui na issue com `multica issue comment add <id desta issue> --content \"Arte pronta\" --attachment ./arte.jpg`. Para carrossel, anexe um JPG por slide, na ordem."
+    },
+    {
+      "id": "aprovacao",
+      "type": "approval",
+      "prompt": "Revise os posts da semana de CLIENTE_X nas sub-issues: confira legenda, arte anexada e horário. Para REPROVAR um post, cancele a sub-issue dele. Aprove aqui para agendar os demais."
+    },
+    {
+      "id": "publicar",
+      "type": "publish_social",
+      "field": "propostas",
+      "connection": "Cliente X"
+    },
+    {
+      "id": "saida",
+      "type": "output",
+      "prompt": "Semana de CLIENTE_X enviada para publicação: {{nos.publicar.saida.enfileirados}} envios (Facebook e Instagram somados)."
+    }
+  ],
+  "edges": [
+    {
+      "source": "gatilho",
+      "target": "contexto_cliente"
+    },
+    {
+      "source": "contexto_cliente",
+      "target": "noticias"
+    },
+    {
+      "source": "noticias",
+      "target": "momento_cliente"
+    },
+    {
+      "source": "momento_cliente",
+      "target": "propostas"
+    },
+    {
+      "source": "propostas",
+      "target": "arte"
+    },
+    {
+      "source": "arte",
+      "target": "aprovacao"
+    },
+    {
+      "source": "aprovacao",
+      "target": "publicar"
+    },
+    {
+      "source": "publicar",
+      "target": "saida"
+    }
+  ]
+}

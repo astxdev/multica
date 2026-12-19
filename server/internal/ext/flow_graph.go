@@ -23,6 +23,12 @@ const (
 	// id of the agent node whose issue holds the sub-issues, AgentID the agent
 	// to mention and Prompt the comment text.
 	NodeCommentChildren = "comment_children"
+	// NodePublishSocial queues one Facebook/Instagram post per sub-issue of an
+	// earlier agent step. Config: Field is the id of the agent node whose issue
+	// holds the sub-issues and Value the id of the social connection. The post
+	// itself (caption, time, platforms) is read from the ```json block in each
+	// sub-issue's description, and its images from the sub-issue's attachments.
+	NodePublishSocial = "publish_social"
 )
 
 // FlowNode is one step of a flow. Which config fields apply depends on Type.
@@ -106,6 +112,22 @@ func (g FlowGraph) checkCommentChildren(n FlowNode) error {
 	return nil
 }
 
+var connectionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// checkPublishSocial validates a publish_social node: it needs a social
+// connection and a source node that is an agent step (the one whose issue holds
+// the post sub-issues).
+func (g FlowGraph) checkPublishSocial(n FlowNode) error {
+	src, ok := g.node(strings.TrimSpace(n.Field))
+	if !ok || src.Type != NodeAgent {
+		return fmt.Errorf("escolha, no nó %q, o passo de agente que cria os posts em sub-issues", n.ID)
+	}
+	if !connectionIDPattern.MatchString(strings.TrimSpace(n.Value)) {
+		return fmt.Errorf("escolha a conexão do Facebook/Instagram no nó %q", n.ID)
+	}
+	return nil
+}
+
 // Validate reports why the graph cannot be published. Messages are shown to
 // the user, so they are in pt-BR (RNF-08).
 func (g FlowGraph) Validate() error {
@@ -138,6 +160,10 @@ func (g FlowGraph) Validate() error {
 			}
 		case NodeCommentChildren:
 			if err := g.checkCommentChildren(n); err != nil {
+				return err
+			}
+		case NodePublishSocial:
+			if err := g.checkPublishSocial(n); err != nil {
 				return err
 			}
 		default:

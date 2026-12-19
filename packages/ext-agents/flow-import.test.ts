@@ -160,6 +160,57 @@ describe("resolveAgents", () => {
   });
 });
 
+describe("publish_social import", () => {
+  const social: FlowDocument = {
+    name: "Social",
+    nodes: [
+      { id: "inicio", type: "trigger" },
+      { id: "propostas", type: "agent", agent: "seo-analyst-mavi", prompt: "p" },
+      { id: "publicar", type: "publish_social", field: "propostas", connection: "cliente x" },
+      { id: "fim", type: "output" },
+    ],
+    edges: [
+      { source: "inicio", target: "propostas" },
+      { source: "propostas", target: "publicar" },
+      { source: "publicar", target: "fim" },
+    ],
+  };
+  const base = (over: Partial<FlowImportDeps> = {}): FlowImportDeps => ({
+    create: async () => "flow-1",
+    agents: async () => [{ id: "ag-1", name: "seo-analyst-mavi" }],
+    save: vi.fn(async () => {}),
+    remove: async () => {},
+    ...over,
+  });
+
+  it("accepts publish_social as a node type", () => {
+    expect(parse({ nodes: social.nodes, edges: social.edges }).ok).toBe(true);
+  });
+
+  it("resolves the connection by name and drops the portable field", async () => {
+    const deps = base({ connections: async () => [{ id: "conn-1", name: "Cliente X" }] });
+    const result = await importFlow(social, deps);
+    expect(result.warnings).toEqual([]);
+    const saved = vi.mocked(deps.save).mock.calls[0]?.[2].nodes.find((n) => n.id === "publicar");
+    expect(saved).toMatchObject({ value: "conn-1", field: "propostas" });
+    expect(saved).not.toHaveProperty("connection");
+  });
+
+  it("warns and leaves the node without a connection when none matches", async () => {
+    const deps = base({ connections: async () => [{ id: "conn-1", name: "Outro" }] });
+    const result = await importFlow(social, deps);
+    expect(result.warnings.join(" ")).toContain('"cliente x"');
+    expect(vi.mocked(deps.save).mock.calls[0]?.[2].nodes.find((n) => n.id === "publicar")?.value).toBeUndefined();
+  });
+
+  it("does not ask for connections when no node needs one", async () => {
+    const connections = vi.fn(async () => []);
+    const plain: FlowDocument = { ...social, nodes: social.nodes.filter((n) => n.type !== "publish_social"), edges: [] };
+    await importFlow(plain, base({ connections }));
+    expect(connections).not.toHaveBeenCalled();
+  });
+});
+
 describe("importFlow", () => {
   const doc = (): FlowDocument => {
     const parsed = parse({ name: "Mensal", ...graph });
