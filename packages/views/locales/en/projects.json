@@ -129,7 +129,7 @@
     "empty": "No contacts yet.",
     "add_button": "Add contact",
     "name_placeholder": "First name",
-    "phone_placeholder": "Phone / WhatsApp (with area code)",
+    "phone_placeholder": "Phone / WhatsApp, e.g. 5531971304754",
     "submit": "Add",
     "save": "Save",
     "cancel": "Cancel",

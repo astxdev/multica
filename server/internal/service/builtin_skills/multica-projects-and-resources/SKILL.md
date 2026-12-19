@@ -30,7 +30,7 @@ Common resource types:
 
 - `github_repo` — durable GitHub repo context, with `resource_ref.url`, optional checkout `ref`, and optional prompt-only `default_branch_hint`;
 - `local_directory` — daemon-local path context, with `resource_ref.local_path`, `daemon_id`, and optional label;
-- `contact` — a person of the client, with `resource_ref.name` (first name) and `resource_ref.phone` (phone/WhatsApp, stored as digits with an optional leading `+`, 10–15 digits). A project can hold several, each name bound to its own number. Agents get them in the project context: address the person by that first name and only use the number listed next to it.
+- `contact` — a person of the client, with `resource_ref.name` (first name) and `resource_ref.phone` (phone/WhatsApp; the server stores it as digits with the country code and no `+`, e.g. `5531971304754`: a number typed with 10 or 11 digits is taken as Brazilian and gets `55`, while a leading `+` keeps the country typed). A project can hold several, each name bound to its own number. Agents get them in the project context: address the person by that first name and only use the number listed next to it.
 
 ## CLI
 
@@ -50,7 +50,7 @@ multica project resource list <project-id> --output json
 multica project resource add <project-id> --type github_repo --url <github-url> --output json
 multica project resource add <project-id> --type github_repo --url <github-url> --ref <branch-or-sha> --output json
 multica project resource add <project-id> --type local_directory --local-path <abs-path> --daemon-id <daemon-id> --output json
-multica project resource add <project-id> --type contact --ref '{"name":"Maria","phone":"+5511999998888"}' --output json
+multica project resource add <project-id> --type contact --ref '{"name":"Maria","phone":"5511999998888"}' --output json
 multica project resource update <project-id> <resource-id> --url <new-github-url> --output json
 multica project resource update <project-id> <resource-id> --ref <branch-or-sha> --output json
 multica project resource remove <project-id> <resource-id> --output json

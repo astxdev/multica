@@ -71,10 +71,10 @@ function contact(id: string, name: string, phone: string): ProjectResource {
 
 describe("formatPhoneForDisplay", () => {
   it.each([
-    ["11999998888", "(11) 99999-8888"],
-    ["1133334444", "(11) 3333-4444"],
-    ["+5511999998888", "+5511999998888"],
-    ["12345", "12345"],
+    ["5531971304754", "+55 (31) 97130-4754"],
+    ["553133334444", "+55 (31) 3333-4444"],
+    ["14155552671", "+14155552671"],
+    ["351912345678", "+351912345678"],
   ])("formats %s as %s", (input, expected) => {
     expect(formatPhoneForDisplay(input)).toBe(expected);
   });
@@ -92,20 +92,20 @@ describe("ProjectContactsSection", () => {
 
   it("lists every contact with its own number", async () => {
     mockListResources.mockResolvedValue({
-      resources: [contact("c1", "Maria", "11999998888"), contact("c2", "João", "+5521988887777")],
+      resources: [contact("c1", "Maria", "5511999998888"), contact("c2", "João", "14155552671")],
       total: 2,
     });
     renderWith(<ProjectContactsSection projectId="proj-1" />);
 
     const maria = (await screen.findByText("Maria")).closest("div.group") as HTMLElement;
-    expect(within(maria).getByText("(11) 99999-8888")).toBeInTheDocument();
+    expect(within(maria).getByText("+55 (11) 99999-8888")).toBeInTheDocument();
     const joao = screen.getByText("João").closest("div.group") as HTMLElement;
-    expect(within(joao).getByText("+5521988887777")).toBeInTheDocument();
+    expect(within(joao).getByText("+14155552671")).toBeInTheDocument();
   });
 
   it("keeps the add button disabled until name and phone are filled, then creates a contact resource", async () => {
     mockListResources.mockResolvedValue({ resources: [], total: 0 });
-    mockCreateResource.mockResolvedValue(contact("c9", "Ana", "11988887777"));
+    mockCreateResource.mockResolvedValue(contact("c9", "Ana", "5511988887777"));
     renderWith(<ProjectContactsSection projectId="proj-1" />);
     const user = userEvent.setup();
 
@@ -144,8 +144,8 @@ describe("ProjectContactsSection", () => {
   });
 
   it("edits a contact in place, keeping the type", async () => {
-    mockListResources.mockResolvedValue({ resources: [contact("c1", "Maria", "11999998888")], total: 1 });
-    mockUpdateResource.mockResolvedValue(contact("c1", "Maria", "11977776666"));
+    mockListResources.mockResolvedValue({ resources: [contact("c1", "Maria", "5511999998888")], total: 1 });
+    mockUpdateResource.mockResolvedValue(contact("c1", "Maria", "5511977776666"));
     renderWith(<ProjectContactsSection projectId="proj-1" />);
     const user = userEvent.setup();
 
@@ -163,7 +163,7 @@ describe("ProjectContactsSection", () => {
   });
 
   it("removes a contact", async () => {
-    mockListResources.mockResolvedValue({ resources: [contact("c1", "Maria", "11999998888")], total: 1 });
+    mockListResources.mockResolvedValue({ resources: [contact("c1", "Maria", "5511999998888")], total: 1 });
     mockDeleteResource.mockResolvedValue(undefined);
     renderWith(<ProjectContactsSection projectId="proj-1" />);
     const user = userEvent.setup();
@@ -174,7 +174,7 @@ describe("ProjectContactsSection", () => {
   });
 
   it("does not leak contacts into the Resources section", async () => {
-    mockListResources.mockResolvedValue({ resources: [contact("c1", "Maria", "11999998888")], total: 1 });
+    mockListResources.mockResolvedValue({ resources: [contact("c1", "Maria", "5511999998888")], total: 1 });
     renderWith(<ProjectResourcesSection projectId="proj-1" />);
 
     await screen.findByText("No resources attached.");

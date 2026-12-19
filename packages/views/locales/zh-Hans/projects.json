@@ -128,7 +128,7 @@
     "empty": "还没有联系人。",
     "add_button": "添加联系人",
     "name_placeholder": "名字",
-    "phone_placeholder": "电话 / WhatsApp（含区号）",
+    "phone_placeholder": "电话 / WhatsApp，例如 5531971304754",
     "submit": "添加",
     "save": "保存",
     "cancel": "取消",

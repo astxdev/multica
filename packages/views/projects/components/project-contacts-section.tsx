@@ -30,18 +30,22 @@ export function isContactResource(r: ProjectResource): r is ContactResource {
 }
 
 /**
- * Formats a phone number for display. A Brazilian national number (10 or 11
- * digits, no country code) gets the usual mask; anything else, including every
- * number with a country code, is shown exactly as stored.
+ * Formats a phone number for display. The server stores digits with the country
+ * code and no "+": a Brazilian number (55 + DDD + 8 or 9 digits) gets the usual
+ * mask, any other country is shown as +<digits>.
  *
- * @param phone - The number as stored by the server (digits, optional leading +)
- * @returns The number ready to show
+ * @param phone - The number as stored by the server, e.g. "5531971304754"
+ * @returns The number ready to show, e.g. "+55 (31) 97130-4754"
  */
 export function formatPhoneForDisplay(phone: string): string {
-  if (phone.startsWith("+")) return phone;
-  if (phone.length === 11) return `(${phone.slice(0, 2)}) ${phone.slice(2, 7)}-${phone.slice(7)}`;
-  if (phone.length === 10) return `(${phone.slice(0, 2)}) ${phone.slice(2, 6)}-${phone.slice(6)}`;
-  return phone;
+  const digits = phone.replace(/\D/g, "");
+  if (digits.startsWith("55") && (digits.length === 12 || digits.length === 13)) {
+    const area = digits.slice(2, 4);
+    const local = digits.slice(4);
+    const cut = local.length - 4;
+    return `+55 (${area}) ${local.slice(0, cut)}-${local.slice(cut)}`;
+  }
+  return digits === "" ? phone : `+${digits}`;
 }
 
 const INPUT =

@@ -128,7 +128,7 @@
     "empty": "연락처가 아직 없습니다.",
     "add_button": "연락처 추가",
     "name_placeholder": "이름",
-    "phone_placeholder": "전화 / WhatsApp (지역 번호 포함)",
+    "phone_placeholder": "전화 / WhatsApp (예: 5531971304754)",
     "submit": "추가",
     "save": "저장",
     "cancel": "취소",
