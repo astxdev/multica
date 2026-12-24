@@ -46,6 +46,7 @@ import { useExtMutation } from "./shared";
 import { socialApi, type SocialConnection } from "./social-api";
 import { availableVariables, referenceProblems, type FlowSamples, type FlowVariable } from "./flow-variables";
 import { VariableField } from "./variable-field";
+import { IterationList, STATUS_LABELS } from "./flow-iterations";
 import { ApprovalButtons, NodeTestDetails, NodeTestResult, StartTestDialog, TestBar, activeNodes } from "./flow-test-run";
 
 type StepData = { step: FlowNode };
@@ -57,6 +58,7 @@ const TYPE_LABELS: Record<string, string> = {
   condition: "Condição",
   approval: "Aprovação humana",
   join: "Junção",
+  loop: "Para cada item",
   comment_children: "Comentar nas sub-issues",
   publish_social: "Publicar no Facebook/Instagram",
   output: "Saída",
@@ -64,16 +66,6 @@ const TYPE_LABELS: Record<string, string> = {
 
 const SOCIAL_NODE_HELP =
   'Depois da aprovação, cada sub-issue não cancelada do passo vira um post. A descrição de cada uma precisa ter um bloco ```json com "legenda" e "publicar_em" (ex.: 2026-12-22T09:00:00-03:00); as imagens são as anexadas à issue. "plataformas" é opcional (["facebook", "instagram"]). No teste passo a passo nada é publicado.';
-
-const STATUS_LABELS: Record<string, string> = {
-  running: "rodando",
-  paused: "pausada",
-  waiting_approval: "aguardando aprovação",
-  completed: "concluída",
-  failed: "falhou",
-  cancelled: "cancelada",
-  skipped: "pulada",
-};
 
 const STATUS_RING: Record<string, string> = {
   running: "ring-2 ring-primary animate-pulse",
@@ -113,6 +105,12 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
           <Handle type="source" id="true" position={Position.Right} style={{ top: "30%" }} />
           <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} />
           <p className="mt-1 text-right text-caption text-muted-foreground">sim ↗ · não ↘</p>
+        </>
+      ) : type === "loop" ? (
+        <>
+          <Handle type="source" id="item" position={Position.Right} style={{ top: "30%" }} />
+          <Handle type="source" id="done" position={Position.Right} style={{ top: "70%" }} />
+          <p className="mt-1 text-right text-caption text-muted-foreground">item ↗ · depois ↘</p>
         </>
       ) : (
         type !== "output" && <Handle type="source" position={Position.Right} />
@@ -298,6 +296,33 @@ function NodePanel(props: {
           Espera todos os ramos ligados a ele e reúne as saídas. Use nos.{step.id}.saida.nome_do_no para ler a de cada um.
         </p>
       )}
+      {step.type === "loop" && (
+        <>
+          <VariableField
+            label="Lista a percorrer"
+            mode="path"
+            value={step.field ?? ""}
+            placeholder="nos.busca.saida.itens"
+            onChange={(field) => onChange({ field })}
+            variables={props.variables}
+            problems={referenceProblems(step.field ?? "", "path", props.graph, step.id)}
+          />
+          <label className={FIELD}>
+            <span className={LABEL}>Execução</span>
+            <NativeSelect size="sm" value={step.operator ?? ""} onChange={(e) => onChange({ operator: e.target.value })}>
+              <NativeSelectOption value="">um item de cada vez</NativeSelectOption>
+              <NativeSelectOption value="parallel">todos ao mesmo tempo</NativeSelectOption>
+            </NativeSelect>
+          </label>
+          <label className={FIELD}>
+            <span className={LABEL}>Limite de itens (até 100)</span>
+            <Input type="number" min={1} max={100} placeholder="20" value={step.value ?? ""} onChange={(e) => onChange({ value: e.target.value })} />
+          </label>
+          <p className="text-caption text-muted-foreground">
+            O que estiver ligado à saída “item” roda uma vez para cada item, lendo {"{{item}}"}. Depois de todos, o fluxo segue pela saída “depois”. Cada agente dentro do loop cria uma issue por item.
+          </p>
+        </>
+      )}
       {step.type !== "trigger" && (
         <Button size="sm" variant="outline" onClick={props.onDelete}>Remover nó</Button>
       )}
@@ -307,8 +332,8 @@ function NodePanel(props: {
 
 function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
   const { run } = props;
-  const decide = useExtMutation(props.wsId, (input: { approve: boolean; nodeId: string }) =>
-    flowsApi.decide(run.id, input.approve, input.nodeId),
+  const decide = useExtMutation(props.wsId, (input: { approve: boolean; nodeId: string; runId: string }) =>
+    flowsApi.decide(input.runId, input.approve, input.nodeId),
   );
   const retry = useExtMutation(props.wsId, () => flowsApi.retry(run.id));
   const cancel = useExtMutation(props.wsId, () => flowsApi.cancel(run.id));
@@ -318,7 +343,7 @@ function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
       <p className="text-body font-medium">{STATUS_LABELS[run.status] ?? run.status}</p>
       {run.error && <p className="text-caption break-words text-destructive">{run.error}</p>}
       <div className="flex flex-wrap gap-2">
-        <ApprovalButtons run={run} busy={decide.isPending} onDecide={(approve, nodeId) => decide.mutate({ approve, nodeId })} />
+        <ApprovalButtons run={run} busy={decide.isPending} onDecide={(approve, nodeId, runId) => decide.mutate({ approve, nodeId, runId })} />
         {run.status === "failed" && (
           <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Tentar de novo</Button>
         )}
@@ -337,6 +362,7 @@ function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
             {node.input != null && <p><span className="text-muted-foreground">Entrada: </span>{show(node.input)}</p>}
             {node.output != null && <p><span className="text-muted-foreground">Saída: </span>{show(node.output)}</p>}
             {node.error && <p className="text-destructive">{node.error}</p>}
+            <IterationList wsId={props.wsId} items={node.iterations} />
           </div>
         </details>
       ))}
@@ -534,8 +560,8 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   };
   const stepTest = useExtMutation(wsId, (untilEnd: boolean) => flowsApi.stepTest(runId, graph, untilEnd));
   const rerunTest = useExtMutation(wsId, (nodeId: string) => flowsApi.rerunTest(runId, graph, nodeId));
-  const decideTest = useExtMutation(wsId, (input: { approve: boolean; nodeId: string }) =>
-    flowsApi.decide(runId, input.approve, input.nodeId),
+  const decideTest = useExtMutation(wsId, (input: { approve: boolean; nodeId: string; runId: string }) =>
+    flowsApi.decide(input.runId, input.approve, input.nodeId),
   );
   const cancelTest = useExtMutation(wsId, () => flowsApi.cancel(runId));
   const testRun = run.data?.trigger === "test" ? run.data : null;
@@ -556,7 +582,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "join", "comment_children", "publish_social", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "join", "loop", "comment_children", "publish_social", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
@@ -571,7 +597,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               run={testRun}
               busy={testBusy}
               onStep={(untilEnd) => stepTest.mutate(untilEnd)}
-              onDecide={(approve, nodeId) => decideTest.mutate({ approve, nodeId })}
+              onDecide={(approve, nodeId, id) => decideTest.mutate({ approve, nodeId, runId: id })}
               onCancel={() => cancelTest.mutate(undefined)}
               onClose={() => setRunId("")}
             />
@@ -610,7 +636,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               onChange={(patch) => patchNode(selected.id, patch)}
               onDelete={() => deleteNode(selected.id)}
             />
-            {selectedRecord && <NodeTestDetails record={selectedRecord} />}
+            {selectedRecord && <NodeTestDetails wsId={wsId} record={selectedRecord} />}
             </>
           ) : (
             <>

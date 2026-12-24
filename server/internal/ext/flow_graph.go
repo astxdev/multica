@@ -21,6 +21,11 @@ const (
 	// NodeJoin waits for every branch that reaches it and exposes their outputs
 	// by node id (RF-31).
 	NodeJoin = "join"
+	// NodeLoop repeats the nodes after its "item" handle once per element of a
+	// list, then continues through "done". Config: Field is the path of the
+	// list, Operator "parallel" runs the items together (otherwise one at a
+	// time) and Value is the maximum number of items.
+	NodeLoop = "loop"
 	// NodeCommentChildren waits for every sub-issue of an earlier agent step to
 	// finish, then comments on each one mentioning an agent. Config: Field is the
 	// id of the agent node whose issue holds the sub-issues, AgentID the agent
@@ -150,6 +155,10 @@ func (g FlowGraph) Validate() error {
 		case NodeOutput:
 			outputs++
 		case NodeApproval, NodeJoin:
+		case NodeLoop:
+			if err := checkLoopConfig(n); err != nil {
+				return err
+			}
 		case NodeAgent:
 			if n.AgentID == "" {
 				return fmt.Errorf("escolha o agente do nó %q", n.ID)
@@ -189,6 +198,10 @@ func (g FlowGraph) Validate() error {
 			if e.Handle != "true" && e.Handle != "false" {
 				return fmt.Errorf("as saídas da condição %q precisam ser verdadeiro ou falso", e.Source)
 			}
+		} else if src.Type == NodeLoop {
+			if e.Handle != handleItem && e.Handle != handleDone {
+				return fmt.Errorf("as saídas do loop %q precisam ser item ou depois", e.Source)
+			}
 		} else if e.Handle != "" {
 			return fmt.Errorf("o nó %q não tem saídas nomeadas", e.Source)
 		}
@@ -197,21 +210,31 @@ func (g FlowGraph) Validate() error {
 		}
 		out[e.Source][e.Handle] = true
 	}
+	inBody := g.bodies()
 	for _, n := range g.Nodes {
+		// Inside a loop a node with no connection ends the item.
+		end := inBody[n.ID] != "" && len(out[n.ID]) == 0
 		switch {
+		case n.Type == NodeLoop:
+			if !out[n.ID][handleItem] || !out[n.ID][handleDone] {
+				return fmt.Errorf("conecte as saídas item e depois do nó %q", n.ID)
+			}
 		case n.Type == NodeOutput:
 			if len(out[n.ID]) != 0 {
 				return fmt.Errorf("o nó de saída %q não pode ter conexões saindo dele", n.ID)
 			}
 		case n.Type == NodeCondition:
-			if len(out[n.ID]) != 2 {
+			if len(out[n.ID]) != 2 && (inBody[n.ID] == "" || end) {
 				return fmt.Errorf("conecte as duas saídas da condição %q", n.ID)
 			}
-		case len(out[n.ID]) == 0:
+		case len(out[n.ID]) == 0 && !end:
 			return fmt.Errorf("conecte o nó %q ao próximo passo", n.ID)
 		}
 	}
 	if err := g.checkCycle(); err != nil {
+		return err
+	}
+	if err := g.checkLoops(); err != nil {
 		return err
 	}
 	reachable := g.reachable()
@@ -265,6 +288,7 @@ func (g FlowGraph) checkCycle() error {
 // checkReferences requires every node a step reads from to come before it: with
 // parallel branches, a sibling may not have run yet.
 func (g FlowGraph) checkReferences() error {
+	inBody := g.bodies()
 	for _, n := range g.Nodes {
 		var paths []string
 		for _, m := range placeholderPattern.FindAllStringSubmatch(n.Prompt, -1) {
@@ -274,7 +298,15 @@ func (g FlowGraph) checkReferences() error {
 			paths = append(paths, strings.TrimSpace(n.Field))
 		}
 		if n.Type == NodeCommentChildren || n.Type == NodePublishSocial {
-			paths = append(paths, "nos."+strings.TrimSpace(n.Field))
+			source := strings.TrimSpace(n.Field)
+			// These read the step's issue, which lives in the run of the item.
+			if loop := inBody[n.ID]; loop != "" && inBody[source] != loop {
+				return fmt.Errorf("o nó %q está dentro de um loop: o passo que ele lê precisa estar no mesmo loop", n.ID)
+			}
+			paths = append(paths, "nos."+source)
+		}
+		if n.Type == NodeLoop {
+			paths = append(paths, strings.TrimSpace(n.Field))
 		}
 		before := g.ancestors(n.ID)
 		for _, path := range paths {
@@ -284,6 +316,9 @@ func (g FlowGraph) checkReferences() error {
 			}
 			if _, ok := g.node(parts[1]); !ok {
 				return fmt.Errorf("o nó %q usa %q, que não existe", n.ID, parts[1])
+			}
+			if parts[1] == inBody[n.ID] {
+				return fmt.Errorf("o nó %q está dentro do loop: use {{item}} no lugar da saída de %q", n.ID, parts[1])
 			}
 			if !before[parts[1]] {
 				return fmt.Errorf("o nó %q usa %q, que não vem antes dele no fluxo", n.ID, parts[1])

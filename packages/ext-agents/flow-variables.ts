@@ -78,6 +78,39 @@ function ancestorsOf(graph: FlowGraph, nodeId: string): Set<string> {
   return found;
 }
 
+/**
+ * Maps every node inside a loop to that loop: the nodes after its "item"
+ * handle. Mirrors bodies() in flow_loop.go.
+ */
+export function loopBodies(graph: FlowGraph): Map<string, string> {
+  const bodies = new Map<string, string>();
+  for (const loop of graph.nodes.filter((n) => n.type === "loop")) {
+    const pending = graph.edges.filter((e) => e.source === loop.id && e.handle === "item").map((e) => e.target);
+    for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+      if (bodies.has(id)) continue;
+      bodies.set(id, loop.id);
+      pending.push(...graph.edges.filter((e) => e.source === id).map((e) => e.target));
+    }
+  }
+  return bodies;
+}
+
+/** Reads a dotted path out of a sample value. */
+function valueAt(value: unknown, keys: string[]): unknown {
+  return keys.reduce<unknown>((current, key) => (Array.isArray(current) ? current[Number(key)] : asRecord(current)?.[key]), value);
+}
+
+/** The first element seen in the list a loop goes through, per sample. */
+function itemSamples(list: string, samples: FlowSamples): unknown[] {
+  const [root, ...rest] = list.trim().split(".");
+  const sources = root === "entrada" ? samples.entrada : (samples.outputs[rest[0] ?? ""] ?? []);
+  const keys = root === "entrada" ? rest : rest.slice(2);
+  return sources.flatMap((sample) => {
+    const found = valueAt(sample, keys);
+    return Array.isArray(found) && found.length > 0 ? [found[0]] : [];
+  });
+}
+
 /** Above this, every branch combination is not worth enumerating. */
 const MAX_CONDITIONS = 12;
 
@@ -113,6 +146,8 @@ function declaredFields(node: FlowNode, agents: FlowAgent[], graph: FlowGraph): 
   switch (node.type) {
     case "join":
       return graph.edges.filter((e) => e.target === node.id).map((e) => e.source);
+    case "loop":
+      return ["itens", "total"];
     case "condition":
       return ["resultado"];
     case "approval":
@@ -168,6 +203,16 @@ export function availableVariables(
   variables.push({ path: "entrada", group: "Entrada", label: "entrada inteira", preview: "", maybe: false });
 
   const ancestors = ancestorsOf(graph, nodeId);
+  const loop = graph.nodes.find((n) => n.id === loopBodies(graph).get(nodeId));
+  if (loop) {
+    // Inside the loop its output does not exist yet; the current item does.
+    ancestors.delete(loop.id);
+    variables.push({ path: "item", group: "Item do loop", label: "item inteiro", preview: "", maybe: false });
+    for (const [path, value] of sampledPaths(itemSamples(loop.field ?? "", samples))) {
+      variables.push({ path: `item.${path}`, group: "Item do loop", label: path, preview: value, maybe: false });
+    }
+    variables.push({ path: "indice", group: "Item do loop", label: "posição do item (começa em 1)", preview: "", maybe: false });
+  }
   const before = graph.nodes
     .filter((n) => ancestors.has(n.id) && n.type !== "trigger")
     .sort((a, b) => a.position.x - b.position.x);
@@ -234,12 +279,14 @@ export function filterVariables(variables: FlowVariable[], query: string): FlowV
   return variables.filter((v) => v.path.toLowerCase().includes(needle) || v.label.toLowerCase().includes(needle));
 }
 
-function problemWith(path: string, graph: FlowGraph, ancestors: Set<string>): string | null {
+function problemWith(path: string, graph: FlowGraph, ancestors: Set<string>, loop: string | undefined): string | null {
   const [root, id, saida] = path.split(".");
   if (root === "entrada") return null;
+  if (root === "item" || root === "indice") return loop ? null : `"${path}" só existe dentro de um loop.`;
   if (root !== "nos") return `"${path}" precisa começar com entrada ou nos.`;
   const node = graph.nodes.find((n) => n.id === id);
   if (!node) return `Não existe um nó chamado "${id ?? ""}".`;
+  if (node.id === loop) return `Dentro do loop, use {{item}} no lugar da saída de "${node.id}".`;
   if (!ancestors.has(node.id)) return `O nó "${node.id}" não vem antes deste no fluxo.`;
   if (saida !== "saida") return `Falta o "saida" depois do nome do nó: nos.${node.id}.saida`;
   return null;
@@ -260,6 +307,7 @@ export function referenceProblems(text: string, mode: FieldMode, graph: FlowGrap
     ? [text.trim()].filter(Boolean)
     : [...text.matchAll(/\{\{\s*([^{}\s]+)\s*\}\}/g)].map((m) => m[1] ?? "");
   const ancestors = ancestorsOf(graph, nodeId);
-  const problems = paths.map((p) => problemWith(p, graph, ancestors)).filter((p): p is string => p !== null);
+  const loop = loopBodies(graph).get(nodeId);
+  const problems = paths.map((p) => problemWith(p, graph, ancestors, loop)).filter((p): p is string => p !== null);
   return [...new Set(problems)];
 }

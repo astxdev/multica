@@ -87,6 +87,16 @@ const runDetailSchema = z.object({
       input_tokens: z.number().default(0),
       output_tokens: z.number().default(0),
       cost_usd: z.number().nullable().default(null),
+      // Items of a "for each" step; absent on servers without loops.
+      iterations: z
+        .array(z.object({
+          id: z.string(),
+          index: z.number().default(0),
+          status: z.string().default(""),
+          error: z.string().default(""),
+          waiting: z.array(z.string()).catch([]),
+        }))
+        .catch([]),
     }))
     .default([]),
 });
