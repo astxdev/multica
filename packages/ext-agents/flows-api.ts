@@ -72,6 +72,8 @@ const runDetailSchema = z.object({
   status: z.string(),
   trigger: z.string().default(""),
   current_node: z.string().default(""),
+  // Absent on servers without parallel branches; `current_node` is the fallback.
+  active_nodes: z.array(z.string()).catch([]),
   error: z.string().default(""),
   output: z.unknown(),
   nodes: z
@@ -136,17 +138,23 @@ export function toNodeId(value: string): string {
 
 /**
  * Applies a node rename to one node: its own id and every reference it holds
- * to the renamed node ({{nos.<id>...}} in the prompt, nos.<id>... in a condition field).
+ * to the renamed node ({{nos.<id>...}} in the prompt, nos.<id>... in a condition
+ * field, and the key it has inside the output of a join).
  *
  * @param node - Any node of the flow, including the renamed one
  * @param from - Current id of the renamed node
  * @param to - New id of the renamed node
+ * @param joins - Ids of the join nodes, whose outputs are keyed by node id
  * @returns A copy of the node with id and references updated
  */
-export function renameInNode(node: FlowNode, from: string, to: string): FlowNode {
+export function renameInNode(node: FlowNode, from: string, to: string, joins: ReadonlySet<string> = new Set()): FlowNode {
   const path = (value: string) => {
-    const [root, id, ...rest] = value.split(".");
-    return root?.trim() === "nos" && id?.trim() === from ? [root, to, ...rest].join(".") : value;
+    const parts = value.split(".");
+    const [root, id, saida, key] = parts.map((part) => part.trim());
+    if (root !== "nos") return value;
+    if (id === from) parts[1] = to;
+    if (id !== undefined && joins.has(id) && saida === "saida" && key === from) parts[3] = to;
+    return parts.join(".");
   };
   return {
     ...node,
@@ -293,7 +301,9 @@ export const flowsApi = {
     send(`/flow-runs/${runId}/step`, "POST", { graph, until_end: untilEnd }),
   rerunTest: (runId: string, graph: FlowGraph, nodeId: string) =>
     send(`/flow-runs/${runId}/rerun`, "POST", { graph, node_id: nodeId }),
-  decide: (runId: string, approve: boolean) => send(`/flow-runs/${runId}/decision`, "POST", { approve }),
+  /** `nodeId` says which approval is answered when more than one is pending. */
+  decide: (runId: string, approve: boolean, nodeId: string) =>
+    send(`/flow-runs/${runId}/decision`, "POST", { approve, node_id: nodeId }),
   retry: (runId: string) => send(`/flow-runs/${runId}/retry`, "POST"),
   cancel: (runId: string) => send(`/flow-runs/${runId}/cancel`, "POST"),
 };

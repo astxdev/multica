@@ -163,43 +163,39 @@ func contains(list []string, item string) bool {
 // every sub-issue of the source step to be finished, then plans all posts and
 // queues them in the same transaction that completes the node, so a crash
 // cannot leave a half-queued batch. In a test run it only validates.
-func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, runID, nodeRunID, ws pgtype.UUID, node FlowNode, next string) error {
-	children, failure, err := sourceChildren(ctx, tx, runID, ws, node.Field)
+func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, run flowRun, node FlowNode) (stepResult, error) {
+	children, failure, err := sourceChildren(ctx, tx, run.id, run.ws, node.Field)
 	if err != nil {
-		return err
+		return stepResult{}, err
 	}
 	if failure != "" {
-		return e.fail(ctx, tx, runID, node.ID, failure)
+		return failed(failure), nil
 	}
 	if !childrenFinished(children) {
-		return nil
+		return stepResult{}, nil
 	}
 	connID, err := util.ParseUUID(strings.TrimSpace(node.Value))
 	if err != nil {
-		return e.fail(ctx, tx, runID, node.ID, "conexão do Facebook/Instagram inválida")
+		return failed("conexão do Facebook/Instagram inválida"), nil
 	}
 	var igUser, connName string
-	err = tx.QueryRow(ctx, `SELECT ig_user_id, name FROM ext_social_connection WHERE id = $1 AND workspace_id = $2`, connID, ws).Scan(&igUser, &connName)
+	err = tx.QueryRow(ctx, `SELECT ig_user_id, name FROM ext_social_connection WHERE id = $1 AND workspace_id = $2`, connID, run.ws).Scan(&igUser, &connName)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return e.fail(ctx, tx, runID, node.ID, "a conexão do Facebook/Instagram não existe mais: escolha outra no nó")
+		return failed("a conexão do Facebook/Instagram não existe mais: escolha outra no nó"), nil
 	}
 	if err != nil {
-		return err
+		return stepResult{}, err
 	}
 	now := time.Now()
 	if e.Now != nil {
 		now = e.Now()
 	}
-	posts, problems, err := planPosts(ctx, tx, ws, children, igUser != "", now)
+	posts, problems, err := planPosts(ctx, tx, run.ws, children, igUser != "", now)
 	if err != nil {
-		return err
+		return stepResult{}, err
 	}
 	if len(problems) > 0 {
-		return e.fail(ctx, tx, runID, node.ID, "corrija estes posts e tente de novo: "+strings.Join(problems, "; "))
-	}
-	var test bool
-	if err := tx.QueryRow(ctx, `SELECT graph IS NOT NULL FROM ext_flow_run WHERE id = $1`, runID).Scan(&test); err != nil {
-		return err
+		return failed("corrija estes posts e tente de novo: " + strings.Join(problems, "; ")), nil
 	}
 	summary := make([]any, 0, len(posts))
 	queued := 0
@@ -207,28 +203,28 @@ func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, runID, nodeRu
 		summary = append(summary, map[string]any{
 			"issue": util.UUIDToString(p.Issue), "plataformas": p.Platforms, "publicar_em": p.At.Format(time.RFC3339), "imagens": len(p.Media),
 		})
-		if test {
+		if run.test {
 			continue // a test run must never publish
 		}
 		mediaJSON, err := json.Marshal(p.Media)
 		if err != nil {
-			return err
+			return stepResult{}, err
 		}
 		for _, platform := range p.Platforms {
 			tag, err := tx.Exec(ctx, `
 				INSERT INTO ext_social_post (workspace_id, connection_id, run_id, issue_id, platform, caption, media, scheduled_for)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 				ON CONFLICT (run_id, issue_id, platform) DO NOTHING`,
-				ws, connID, runID, p.Issue, platform, p.Caption, mediaJSON, p.At)
+				run.ws, connID, run.id, p.Issue, platform, p.Caption, mediaJSON, p.At)
 			if err != nil {
-				return fmt.Errorf("queue post: %w", err)
+				return stepResult{}, fmt.Errorf("queue post: %w", err)
 			}
 			queued += int(tag.RowsAffected())
 		}
 	}
-	return e.complete(ctx, tx, runID, nodeRunID, map[string]any{
-		"enfileirados": queued, "posts": summary, "conexao": connName, "simulado": test,
-	}, next)
+	return finished(map[string]any{
+		"enfileirados": queued, "posts": summary, "conexao": connName, "simulado": run.test,
+	}), nil
 }
 
 // parseSocialMedia decodes ext_social_post.media.

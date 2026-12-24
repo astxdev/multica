@@ -46,7 +46,7 @@ import { useExtMutation } from "./shared";
 import { socialApi, type SocialConnection } from "./social-api";
 import { availableVariables, referenceProblems, type FlowSamples, type FlowVariable } from "./flow-variables";
 import { VariableField } from "./variable-field";
-import { NodeTestDetails, NodeTestResult, StartTestDialog, TestBar } from "./flow-test-run";
+import { ApprovalButtons, NodeTestDetails, NodeTestResult, StartTestDialog, TestBar, activeNodes } from "./flow-test-run";
 
 type StepData = { step: FlowNode };
 type StepNode = Node<StepData, "step">;
@@ -56,6 +56,7 @@ const TYPE_LABELS: Record<string, string> = {
   agent: "Agente",
   condition: "Condição",
   approval: "Aprovação humana",
+  join: "Junção",
   comment_children: "Comentar nas sub-issues",
   publish_social: "Publicar no Facebook/Instagram",
   output: "Saída",
@@ -71,6 +72,7 @@ const STATUS_LABELS: Record<string, string> = {
   completed: "concluída",
   failed: "falhou",
   cancelled: "cancelada",
+  skipped: "pulada",
 };
 
 const STATUS_RING: Record<string, string> = {
@@ -78,6 +80,8 @@ const STATUS_RING: Record<string, string> = {
   waiting_approval: "ring-2 ring-warning",
   completed: "ring-2 ring-success",
   failed: "ring-2 ring-destructive",
+  skipped: "opacity-50",
+  cancelled: "opacity-50",
 };
 
 /** Status of each node in the run being watched; empty when none is selected. */
@@ -117,8 +121,9 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
         <NodeTestResult
           record={test.run.nodes.find((n) => n.node_id === id)}
           isTrigger={type === "trigger"}
-          isNext={test.run.status === "paused" && test.run.current_node === id}
-          canRerun={["paused", "completed", "failed"].includes(test.run.status)}
+          isNext={test.run.status === "paused" && activeNodes(test.run).includes(id)}
+          canRerun={["paused", "completed", "failed"].includes(test.run.status)
+            && test.run.nodes.some((n) => n.node_id === id && n.status !== "skipped")}
           busy={test.busy}
           onStep={test.step}
           onRerun={() => test.rerun(id)}
@@ -288,6 +293,11 @@ function NodePanel(props: {
           )}
         </>
       )}
+      {step.type === "join" && (
+        <p className="text-caption text-muted-foreground">
+          Espera todos os ramos ligados a ele e reúne as saídas. Use nos.{step.id}.saida.nome_do_no para ler a de cada um.
+        </p>
+      )}
       {step.type !== "trigger" && (
         <Button size="sm" variant="outline" onClick={props.onDelete}>Remover nó</Button>
       )}
@@ -297,7 +307,9 @@ function NodePanel(props: {
 
 function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
   const { run } = props;
-  const decide = useExtMutation(props.wsId, (approve: boolean) => flowsApi.decide(run.id, approve));
+  const decide = useExtMutation(props.wsId, (input: { approve: boolean; nodeId: string }) =>
+    flowsApi.decide(run.id, input.approve, input.nodeId),
+  );
   const retry = useExtMutation(props.wsId, () => flowsApi.retry(run.id));
   const cancel = useExtMutation(props.wsId, () => flowsApi.cancel(run.id));
   const show = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
@@ -306,12 +318,7 @@ function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
       <p className="text-body font-medium">{STATUS_LABELS[run.status] ?? run.status}</p>
       {run.error && <p className="text-caption break-words text-destructive">{run.error}</p>}
       <div className="flex flex-wrap gap-2">
-        {run.status === "waiting_approval" && (
-          <>
-            <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate(true)}>Aprovar</Button>
-            <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate(false)}>Negar</Button>
-          </>
-        )}
+        <ApprovalButtons run={run} busy={decide.isPending} onDecide={(approve, nodeId) => decide.mutate({ approve, nodeId })} />
         {run.status === "failed" && (
           <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Tentar de novo</Button>
         )}
@@ -320,7 +327,7 @@ function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
         )}
       </div>
       {run.nodes.map((node) => (
-        <details key={node.node_id} className="rounded-lg border border-surface-border p-2" open={node.status !== "completed"}>
+        <details key={node.node_id} className="rounded-lg border border-surface-border p-2" open={node.status !== "completed" && node.status !== "skipped"}>
           <summary className="cursor-pointer text-caption">
             {node.node_id} · {STATUS_LABELS[node.status] ?? node.status}
             {node.cost_usd !== null && ` · US$ ${node.cost_usd.toFixed(2)}`}
@@ -447,9 +454,10 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
       toast.error(`Já existe um nó chamado "${to}"`);
       return false;
     }
+    const joins = new Set(nodes.filter((n) => n.data.step.type === "join").map((n) => n.id));
     setNodes((all) =>
       all.map((n) => {
-        const step = renameInNode(n.data.step, from, to);
+        const step = renameInNode(n.data.step, from, to, joins);
         return { ...n, id: step.id, data: { step } };
       }),
     );
@@ -526,7 +534,9 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   };
   const stepTest = useExtMutation(wsId, (untilEnd: boolean) => flowsApi.stepTest(runId, graph, untilEnd));
   const rerunTest = useExtMutation(wsId, (nodeId: string) => flowsApi.rerunTest(runId, graph, nodeId));
-  const decideTest = useExtMutation(wsId, (approve: boolean) => flowsApi.decide(runId, approve));
+  const decideTest = useExtMutation(wsId, (input: { approve: boolean; nodeId: string }) =>
+    flowsApi.decide(runId, input.approve, input.nodeId),
+  );
   const cancelTest = useExtMutation(wsId, () => flowsApi.cancel(runId));
   const testRun = run.data?.trigger === "test" ? run.data : null;
   const testBusy = stepTest.isPending || rerunTest.isPending || decideTest.isPending || cancelTest.isPending;
@@ -546,7 +556,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "comment_children", "publish_social", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "join", "comment_children", "publish_social", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
@@ -561,7 +571,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               run={testRun}
               busy={testBusy}
               onStep={(untilEnd) => stepTest.mutate(untilEnd)}
-              onDecide={(approve) => decideTest.mutate(approve)}
+              onDecide={(approve, nodeId) => decideTest.mutate({ approve, nodeId })}
               onCancel={() => cancelTest.mutate(undefined)}
               onClose={() => setRunId("")}
             />

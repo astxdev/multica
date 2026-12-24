@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -492,7 +493,7 @@ func (a *API) getFlowRun(w http.ResponseWriter, r *http.Request) {
 	var out []byte
 	err := a.DB.QueryRow(r.Context(), `
 		SELECT jsonb_build_object('id', r.id, 'status', r.status, 'trigger', r.trigger, 'error', r.error,
-		  'current_node', r.current_node, 'input', r.input, 'output', r.output,
+		  'current_node', r.current_node, 'active_nodes', r.active_nodes, 'input', r.input, 'output', r.output,
 		  'nodes', COALESCE((
 		    SELECT jsonb_agg(jsonb_build_object('node_id', n.node_id, 'status', n.status, 'input', n.input, 'output', n.output,
 		      'error', n.error, 'issue_id', n.issue_id, 'started_at', n.started_at, 'completed_at', n.completed_at,
@@ -518,8 +519,9 @@ func (a *API) getFlowRun(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, json.RawMessage(out))
 }
 
-// decideFlowRun answers the approval node a run is paused at. Approving
-// resumes the run; denying ends it.
+// decideFlowRun answers one approval node a run is waiting at. Approving lets
+// that branch continue; denying ends the run. node_id is required only when
+// more than one approval is pending, so older clients keep working.
 func (a *API) decideFlowRun(w http.ResponseWriter, r *http.Request) {
 	ws, ok := scope(w, r)
 	if !ok {
@@ -534,37 +536,70 @@ func (a *API) decideFlowRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Approve *bool `json:"approve"`
+		Approve *bool  `json:"approve"`
+		NodeID  string `json:"node_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil || in.Approve == nil {
 		respondError(w, http.StatusBadRequest, "approve must be true or false")
 		return
 	}
-	runStatus, nodeStatus, msg := "running", "completed", ""
-	if !*in.Approve {
-		runStatus, nodeStatus, msg = "failed", "failed", "aprovação negada"
-	}
-	var updated int
+	var pending []string
 	err := a.DB.QueryRow(r.Context(), `
+		SELECT ARRAY(SELECT n.node_id FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.status = 'waiting_approval')
+		FROM ext_flow_run r
+		WHERE r.workspace_id = $1 AND r.id = $2 AND r.status IN ('running', 'waiting_approval')`, ws, id).Scan(&pending)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		respondError(w, http.StatusInternalServerError, "failed to record the decision")
+		return
+	}
+	node := in.NodeID
+	if node == "" && len(pending) == 1 {
+		node = pending[0]
+	}
+	switch {
+	case len(pending) == 0:
+		respondError(w, http.StatusConflict, "esta execução não está aguardando aprovação")
+		return
+	case node == "":
+		respondError(w, http.StatusConflict, "há mais de uma aprovação pendente: atualize o app e escolha qual decidir")
+		return
+	case !slices.Contains(pending, node):
+		respondError(w, http.StatusConflict, "este nó não está aguardando aprovação")
+		return
+	}
+
+	runStatus, nodeStatus, msg, output := "running", stepCompleted, "", `{"aprovado":true}`
+	if !*in.Approve {
+		runStatus, nodeStatus, msg, output = "failed", stepFailed, "aprovação negada", "null"
+	}
+	// One statement: the run row is the lock the executor takes, and the step
+	// is only decided if it is still pending.
+	var updated int
+	err = a.DB.QueryRow(r.Context(), `
 		WITH run AS (
-		  UPDATE ext_flow_run SET status = $3, error = $5, completed_at = CASE WHEN $3 = 'failed' THEN now() END
-		  WHERE workspace_id = $1 AND id = $2 AND status = 'waiting_approval' RETURNING id, current_node),
+		  UPDATE ext_flow_run r SET status = $3, error = $5,
+		    current_node = CASE WHEN $3 = 'failed' THEN $7 ELSE r.current_node END,
+		    active_nodes = CASE WHEN $3 = 'failed' THEN '{}' ELSE r.active_nodes END,
+		    completed_at = CASE WHEN $3 = 'failed' THEN now() END
+		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.status IN ('running', 'waiting_approval')
+		    AND EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.node_id = $7 AND n.status = 'waiting_approval')
+		  RETURNING r.id),
 		node AS (
-		  UPDATE ext_flow_node_run n SET status = $4, error = $5, decided_by = $6, completed_at = now()
-		  FROM run WHERE n.run_id = run.id AND n.node_id = run.current_node)
-		SELECT count(*) FROM run`, ws, id, runStatus, nodeStatus, msg, user).Scan(&updated)
+		  UPDATE ext_flow_node_run n SET status = $4, error = $5, decided_by = $6, output = $8::jsonb, completed_at = now()
+		  FROM run WHERE n.run_id = run.id AND n.node_id = $7)
+		SELECT count(*) FROM run`, ws, id, runStatus, nodeStatus, msg, user, node, output).Scan(&updated)
 	switch {
 	case err != nil:
 		respondError(w, http.StatusInternalServerError, "failed to record the decision")
 	case updated == 0:
-		respondError(w, http.StatusConflict, "esta execução não está aguardando aprovação")
+		respondError(w, http.StatusConflict, "este nó não está aguardando aprovação")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-// retryFlowRun re-runs the node a failed run stopped at, keeping the outputs
-// of the nodes before it.
+// retryFlowRun re-runs what failed or was interrupted in a failed run, keeping
+// the outputs of the steps that finished.
 func (a *API) retryFlowRun(w http.ResponseWriter, r *http.Request) {
 	ws, ok := scope(w, r)
 	if !ok {
@@ -574,19 +609,22 @@ func (a *API) retryFlowRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Open steps still belong to the executor, which is stopping their tasks.
 	var updated int
 	err := a.DB.QueryRow(r.Context(), `
 		WITH run AS (
-		  UPDATE ext_flow_run SET status = 'running', error = '', completed_at = NULL
-		  WHERE workspace_id = $1 AND id = $2 AND status = 'failed' RETURNING id, current_node),
+		  UPDATE ext_flow_run r SET status = 'running', error = '', completed_at = NULL
+		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.status = 'failed'
+		    AND NOT EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.status IN ('running', 'waiting_approval'))
+		  RETURNING r.id),
 		node AS (
-		  DELETE FROM ext_flow_node_run n USING run WHERE n.run_id = run.id AND n.node_id = run.current_node)
+		  DELETE FROM ext_flow_node_run n USING run WHERE n.run_id = run.id AND n.status IN ('failed', 'cancelled'))
 		SELECT count(*) FROM run`, ws, id).Scan(&updated)
 	switch {
 	case err != nil:
 		respondError(w, http.StatusInternalServerError, "failed to retry run")
 	case updated == 0:
-		respondError(w, http.StatusConflict, "só é possível tentar de novo uma execução que falhou")
+		respondError(w, http.StatusConflict, "só é possível tentar de novo uma execução que falhou, depois que os outros ramos pararem")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

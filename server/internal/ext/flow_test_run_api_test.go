@@ -31,7 +31,7 @@ func TestValidateForTest(t *testing.T) {
 		{"reachable agent needs an agent", FlowGraph{Nodes: []FlowNode{trigger, {ID: "a", Type: NodeAgent}}, Edges: []FlowEdge{{Source: "inicio", Target: "a"}}}, "escolha o agente"},
 		{"reachable agent needs a prompt", FlowGraph{Nodes: []FlowNode{trigger, {ID: "a", Type: NodeAgent, AgentID: "x"}}, Edges: []FlowEdge{{Source: "inicio", Target: "a"}}}, "escreva a instrução"},
 		{"cycle", FlowGraph{Nodes: []FlowNode{trigger, agent}, Edges: []FlowEdge{{Source: "inicio", Target: "a"}, {Source: "a", Target: "inicio"}}}, "ciclo"},
-		{"parallel branches", FlowGraph{Nodes: []FlowNode{trigger, agent}, Edges: []FlowEdge{{Source: "inicio", Target: "a"}, {Source: "inicio", Target: "a"}}}, "duas conexões"},
+		{"repeated connection", FlowGraph{Nodes: []FlowNode{trigger, agent}, Edges: []FlowEdge{{Source: "inicio", Target: "a"}, {Source: "inicio", Target: "a"}}}, "repetida"},
 		{"no trigger", FlowGraph{Nodes: []FlowNode{agent}}, "exatamente um gatilho"},
 		{"dangling edge", FlowGraph{Nodes: []FlowNode{trigger}, Edges: []FlowEdge{{Source: "inicio", Target: "sumiu"}}}, "não existe"},
 	}
