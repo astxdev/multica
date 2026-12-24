@@ -136,8 +136,7 @@ func (e *FlowEngine) stopCancelledRun(ctx context.Context, runID pgtype.UUID) er
 	// An agent step records its input before its issue is created, so only a
 	// running step with an input can still be getting one.
 	rows, err := e.Pool.Query(ctx, `
-		SELECT n.id, n.issue_id, n.status = 'running' AND n.input IS NOT NULL
-		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id),
+		SELECT n.id, n.issue_id, n.status = 'running' AND COALESCE(jsonb_typeof(n.input), '') = 'string',
 		  n.started_at < now() - interval '1 minute',
 		  CASE r.status WHEN 'failed' THEN 'interrompido porque outro ramo falhou' ELSE 'execução cancelada' END
 		FROM ext_flow_node_run n JOIN ext_flow_run r ON r.id = n.run_id
@@ -224,6 +223,7 @@ type stepRecord struct {
 	Status  string
 	IssueID pgtype.UUID
 	Output  []byte
+	Input   []byte
 }
 
 // stepResult is what one look at a running step found. The zero value means it
@@ -403,7 +403,7 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 }
 
 func loadSteps(ctx context.Context, tx pgx.Tx, runID pgtype.UUID) (map[string]stepRecord, error) {
-	rows, err := tx.Query(ctx, `SELECT id, node_id, status, issue_id, output FROM ext_flow_node_run WHERE run_id = $1`, runID)
+	rows, err := tx.Query(ctx, `SELECT id, node_id, status, issue_id, output, input FROM ext_flow_node_run WHERE run_id = $1`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("load steps: %w", err)
 	}
@@ -439,13 +439,21 @@ func (g FlowGraph) progress(steps map[string]stepRecord) (status, branch map[str
 	status, branch = map[string]string{}, map[string]string{}
 	for id, s := range steps {
 		status[id] = s.Status
-		if n, ok := g.node(id); ok && n.Type == NodeCondition && s.Status == stepCompleted {
-			var out struct {
-				Resultado bool `json:"resultado"`
-			}
-			if json.Unmarshal(s.Output, &out) == nil {
-				branch[id] = strconv.FormatBool(out.Resultado)
-			}
+		n, ok := g.node(id)
+		if !ok || s.Status != stepCompleted || branchHandles(n) == nil {
+			continue
+		}
+		var out struct {
+			Resultado bool   `json:"resultado"`
+			Caso      string `json:"caso"`
+		}
+		if json.Unmarshal(s.Output, &out) != nil {
+			continue
+		}
+		if n.Type == NodeSwitch {
+			branch[id] = out.Caso
+		} else {
+			branch[id] = strconv.FormatBool(out.Resultado)
 		}
 	}
 	return status, branch
@@ -571,6 +579,23 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 			}
 		}
 		return finished(out), nil
+
+	case NodeSwitch:
+		out, err := scope.switchCase(node)
+		if err != nil {
+			return failed(err.Error()), nil
+		}
+		return finished(out), nil
+
+	case NodeSet:
+		out, err := scope.renderJSON(node.Prompt)
+		if err != nil {
+			return failed(err.Error()), nil
+		}
+		return finished(out), nil
+
+	case NodeWait:
+		return e.runWait(ctx, tx, node, step)
 
 	case NodeCode:
 		out, err := runJavaScript(ctx, node.Prompt, scope)
