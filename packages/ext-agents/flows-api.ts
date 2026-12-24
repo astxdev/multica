@@ -18,6 +18,7 @@ const nodeSchema = z.object({
   field: z.string().optional(),
   operator: z.string().optional(),
   value: z.string().optional(),
+  headers: z.string().optional(),
 });
 
 const graphSchema = z.object({
@@ -196,6 +197,11 @@ function renameInCode(code: string, from: string, to: string): string {
  * @returns A copy of the node with id and references updated
  */
 export function renameInNode(node: FlowNode, from: string, to: string, joins: ReadonlySet<string> = new Set()): FlowNode {
+  const templates = (text: string) =>
+    text.replace(
+      /\{\{(\s*)([^{}\s]+)(\s*)\}\}/g,
+      (_match, before: string, ref: string, after: string) => `{{${before}${path(ref)}${after}}}`,
+    );
   const path = (value: string) => {
     const parts = value.split(".");
     const [root, id, saida, key] = parts.map((part) => part.trim());
@@ -209,10 +215,9 @@ export function renameInNode(node: FlowNode, from: string, to: string, joins: Re
     id: node.id === from ? to : node.id,
     prompt: node.type === "code"
       ? node.prompt && renameInCode(node.prompt, from, to)
-      : node.prompt?.replace(
-          /\{\{(\s*)([^{}\s]+)(\s*)\}\}/g,
-          (_match, before: string, ref: string, after: string) => `{{${before}${path(ref)}${after}}}`,
-        ),
+      : node.prompt && templates(node.prompt),
+    // The HTTP node also has variables in its address and headers.
+    ...(node.type === "http" ? { value: templates(node.value ?? ""), headers: templates(node.headers ?? "") } : {}),
     // These two keep the bare id of the agent step they read from in `field`.
     field:
       node.field === undefined

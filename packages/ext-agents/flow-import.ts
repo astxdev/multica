@@ -25,7 +25,7 @@ import type { FlowAgent, FlowGraph, FlowNode } from "./flows-api";
 
 /** Same alphabet the server accepts on publish (flow_graph.go). */
 const NODE_ID = /^[a-z0-9_-]{1,64}$/;
-const NODE_TYPES = new Set(["trigger", "agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "output", "comment_children", "publish_social"]);
+const NODE_TYPES = new Set(["trigger", "agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "http", "output", "comment_children", "publish_social"]);
 /** Mirrors the 1 MiB body limit of PUT /flows/:id, with room for the envelope. */
 const MAX_TEXT_LENGTH = 900_000;
 /** Distance between nodes when the file carries no positions. */
@@ -46,6 +46,7 @@ export type PortableNode = {
   field?: string;
   operator?: string;
   value?: string;
+  headers?: string;
 };
 
 export type FlowDocument = {
@@ -71,6 +72,7 @@ const nodeSchema = z.object({
   field: text,
   operator: text,
   value: scalar,
+  headers: text,
 });
 
 const edgeSchema = z.object({ source: z.string(), target: z.string(), handle: text });
@@ -119,7 +121,7 @@ export function parseFlowJson(raw: string, fallbackName: string): ParseResult {
     if (!NODE_ID.test(node.id)) errors.push(`O identificador "${node.id}" só pode ter letras minúsculas, números, _ e -.`);
     else if (ids.has(node.id)) errors.push(`Há mais de um nó com o identificador "${node.id}".`);
     ids.add(node.id);
-    if (!NODE_TYPES.has(node.type)) errors.push(`Tipo de nó desconhecido em "${node.id}": "${node.type}". Use trigger, agent, condition, approval, join, loop, code, switch, set, wait, comment_children, publish_social ou output.`);
+    if (!NODE_TYPES.has(node.type)) errors.push(`Tipo de nó desconhecido em "${node.id}": "${node.type}". Use trigger, agent, condition, approval, join, loop, code, switch, set, wait, http, comment_children, publish_social ou output.`);
   }
   if (nodes.length === 0) errors.push("O fluxo não tem nenhum nó.");
   else if (nodes.filter((node) => node.type === "trigger").length !== 1) errors.push("O fluxo precisa de exatamente um nó do tipo trigger.");

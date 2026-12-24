@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -68,6 +69,11 @@ type FlowEngine struct {
 	CancelTask func(ctx context.Context, taskID pgtype.UUID) error
 	// Now returns the current time; tests replace it. Defaults to time.Now.
 	Now func() time.Time
+	// Go runs the sending of HTTP requests apart from the tick; without it they
+	// are sent inline.
+	Go func(func())
+	// HTTPClient replaces the guarded client of the HTTP node in tests.
+	HTTPClient *http.Client
 }
 
 // Run ticks the executor until ctx is cancelled.
@@ -233,6 +239,7 @@ type stepResult struct {
 	output  any
 	failure string // pt-BR, shown to the user
 	start   string // prompt of an agent step whose issue has to be created
+	send    *httpCall
 }
 
 func failed(msg string) stepResult   { return stepResult{failure: msg} }
@@ -296,6 +303,11 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 
 	var failedNode, failure string
 	var starts []agentStart
+	type outgoing struct {
+		nodeRunID pgtype.UUID
+		call      httpCall
+	}
+	var sends []outgoing
 	apply := func(node FlowNode, step stepRecord, res stepResult) error {
 		switch {
 		case res.failure != "":
@@ -324,6 +336,8 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 			// The input has to be durable before the issue exists.
 			_, err = tx.Exec(ctx, `UPDATE ext_flow_node_run SET input = to_jsonb($2::text) WHERE id = $1`, step.ID, res.start)
 			return err
+		case res.send != nil:
+			sends = append(sends, outgoing{nodeRunID: step.ID, call: *res.send})
 		}
 		return nil
 	}
@@ -372,7 +386,11 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	}
 
 	if failure != "" {
-		// Steps of this pass have no issue yet and never will.
+		// Steps of this pass have no issue yet and never will, and their
+		// requests are not sent.
+		for _, s := range sends {
+			starts = append(starts, agentStart{nodeRunID: s.nodeRunID})
+		}
 		for _, s := range starts {
 			if _, err := tx.Exec(ctx, `UPDATE ext_flow_node_run SET status = 'cancelled', error = 'interrompido porque outro ramo falhou', completed_at = now() WHERE id = $1`, s.nodeRunID); err != nil {
 				return err
@@ -388,6 +406,9 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	for _, s := range sends {
+		e.send(ctx, s.nodeRunID, s.call)
 	}
 	for i, s := range starts {
 		if err := e.startAgent(ctx, run, s); err != nil {
@@ -594,6 +615,9 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 		}
 		return finished(out), nil
 
+	case NodeHTTP:
+		return e.runHTTP(ctx, tx, run, node, step, scope)
+
 	case NodeWait:
 		return e.runWait(ctx, tx, node, step)
 
@@ -770,6 +794,8 @@ func (e *FlowEngine) taskOutcome(ctx context.Context, issueID, agentID pgtype.UU
 	}
 	return out, err
 }
+
+func logFlowError(message string, err error) { slog.Error(message, "error", err) }
 
 // scope is the data nodes can reference: the run input and the outputs of the
 // completed steps.

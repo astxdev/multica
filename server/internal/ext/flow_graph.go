@@ -39,6 +39,9 @@ const (
 	// NodeWait holds its branch for Value units of time; Operator is "minutes",
 	// "hours" or "days".
 	NodeWait = "wait"
+	// NodeHTTP calls an address: Operator is the method, Value the URL, Headers
+	// one "Name: value" per line, Prompt the body and Field the credential id.
+	NodeHTTP = "http"
 	// NodeCommentChildren waits for every sub-issue of an earlier agent step to
 	// finish, then comments on each one mentioning an agent. Config: Field is the
 	// id of the agent node whose issue holds the sub-issues, AgentID the agent
@@ -65,6 +68,7 @@ type FlowNode struct {
 	Field    string `json:"field,omitempty"`
 	Operator string `json:"operator,omitempty"`
 	Value    string `json:"value,omitempty"`
+	Headers  string `json:"headers,omitempty"`
 }
 
 // FlowEdge connects two nodes. Handle is "true" or "false" on edges leaving a
@@ -172,7 +176,7 @@ func (g FlowGraph) Validate() error {
 			if strings.TrimSpace(n.Prompt) == "" {
 				return fmt.Errorf("escreva o código do nó %q", n.ID)
 			}
-		case NodeLoop, NodeSwitch, NodeSet, NodeWait:
+		case NodeLoop, NodeSwitch, NodeSet, NodeWait, NodeHTTP:
 			if err := checkNodeConfig(n); err != nil {
 				return err
 			}
@@ -317,7 +321,11 @@ func (g FlowGraph) checkReferences() error {
 	for _, n := range g.Nodes {
 		var paths []string
 		if n.Type != NodeCode {
-			for _, m := range placeholderPattern.FindAllStringSubmatch(n.Prompt, -1) {
+			text := n.Prompt
+			if n.Type == NodeHTTP {
+				text += "\n" + n.Value + "\n" + n.Headers
+			}
+			for _, m := range placeholderPattern.FindAllStringSubmatch(text, -1) {
 				paths = append(paths, m[1])
 			}
 		}

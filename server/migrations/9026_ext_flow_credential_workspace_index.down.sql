@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS ext_flow_credential_workspace_idx;

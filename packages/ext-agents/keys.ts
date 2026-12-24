@@ -18,6 +18,7 @@ export const extKeys = {
   flow: (wsId: string, id: string) => ["ext", wsId, "flows", id] as const,
   flowRuns: (wsId: string, id: string) => ["ext", wsId, "flows", id, "runs"] as const,
   flowRun: (wsId: string, id: string) => ["ext", wsId, "flow-runs", id] as const,
+  flowCredentials: (wsId: string) => ["ext", wsId, "flows", "credentials"] as const,
   socialConnections: (wsId: string) => ["ext", wsId, "social", "connections"] as const,
   socialPosts: (wsId: string) => ["ext", wsId, "social", "posts"] as const,
   runs: (wsId: string) => ["ext", wsId, "runs"] as const,
