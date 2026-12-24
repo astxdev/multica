@@ -58,7 +58,7 @@ export function StartTestDialog(props: {
           </DialogDescription>
         </DialogHeader>
         <p className="text-body text-warning">
-          Os agentes rodam de verdade: criam issues, gastam tokens e fazem o que a instrução mandar, inclusive publicar ou enviar coisas. Rodar um nó de novo faz tudo de novo.
+          Os agentes e as requisições HTTP rodam de verdade: criam issues, gastam tokens e fazem o que foi configurado, inclusive publicar ou enviar coisas. Rodar um nó de novo faz tudo de novo.
         </p>
         <DialogFooter>
           <Button size="sm" variant="outline" onClick={props.onCancel}>Cancelar</Button>

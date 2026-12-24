@@ -60,6 +60,8 @@ func checkNodeConfig(n FlowNode) error {
 	case NodeWait:
 		_, err := waitDuration(n)
 		return err
+	case NodeHTTP:
+		return checkHTTPConfig(n)
 	}
 	return nil
 }

@@ -45,6 +45,7 @@ import {
   type FlowRunDetail,
 } from "./flows-api";
 import { extKeys } from "./keys";
+import { credentialsApi, type FlowCredential } from "./credentials-api";
 import { useExtMutation } from "./shared";
 import { socialApi, type SocialConnection } from "./social-api";
 import { availableVariables, referenceProblems, type FlowSamples, type FlowVariable } from "./flow-variables";
@@ -66,6 +67,7 @@ const TYPE_LABELS: Record<string, string> = {
   switch: "Escolha (switch)",
   set: "Montar dados",
   wait: "Esperar",
+  http: "Requisição HTTP",
   comment_children: "Comentar nas sub-issues",
   publish_social: "Publicar no Facebook/Instagram",
   output: "Saída",
@@ -206,6 +208,7 @@ function NodePanel(props: {
   step: FlowNode;
   agents: FlowAgent[];
   connections: SocialConnection[];
+  credentials: FlowCredential[];
   graph: FlowGraph;
   variables: FlowVariable[];
   onRename: (to: string) => boolean;
@@ -368,6 +371,58 @@ function NodePanel(props: {
             <NativeSelectOption value="days">dias</NativeSelectOption>
           </NativeSelect>
         </div>
+      )}
+      {step.type === "http" && (
+        <>
+          <label className={FIELD}>
+            <span className={LABEL}>Método</span>
+            <NativeSelect size="sm" value={step.operator || "GET"} onChange={(e) => onChange({ operator: e.target.value })}>
+              {["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => (
+                <NativeSelectOption key={method} value={method}>{method}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <VariableField
+            label="Endereço (URL)"
+            mode="template"
+            value={step.value ?? ""}
+            onChange={(value) => onChange({ value })}
+            variables={props.variables}
+            problems={referenceProblems(step.value ?? "", "template", props.graph, step.id)}
+          />
+          <VariableField
+            label="Cabeçalhos (um por linha, Nome: valor)"
+            mode="template"
+            value={step.headers ?? ""}
+            onChange={(headers) => onChange({ headers })}
+            variables={props.variables}
+            problems={referenceProblems(step.headers ?? "", "template", props.graph, step.id)}
+          />
+          <VariableField
+            label="Corpo"
+            mode="template"
+            value={step.prompt ?? ""}
+            onChange={(prompt) => onChange({ prompt })}
+            variables={props.variables}
+            problems={referenceProblems(step.prompt ?? "", "template", props.graph, step.id)}
+            hint={'Em JSON, deixe cada variável entre aspas: {"nome": "{{entrada.nome}}"}.'}
+          />
+          <label className={FIELD}>
+            <span className={LABEL}>Credencial</span>
+            <NativeSelect size="sm" value={step.field ?? ""} onChange={(e) => onChange({ field: e.target.value })}>
+              <NativeSelectOption value="">Nenhuma</NativeSelectOption>
+              {props.credentials.map((c) => (
+                <NativeSelectOption key={c.id} value={c.id}>{c.name} ({c.host})</NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <span className="block text-caption text-muted-foreground">
+              Cadastre em Configurações → Fluxos. Não cole tokens nos cabeçalhos: eles ficam salvos no fluxo, visíveis a quem o edita.
+            </span>
+          </label>
+          <p className="text-caption text-muted-foreground">
+            A saída tem status, corpo e tipo. Uma resposta fora de 2xx faz o nó falhar. Endereços da rede interna são recusados. Não guarde segredos no endereço nem no corpo: eles ficam no histórico das execuções.
+          </p>
+        </>
       )}
       {step.type === "code" && (
         <label className={FIELD}>
@@ -546,6 +601,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   );
   const warnings = useMemo(() => contractWarnings(graph, agents), [graph, agents]);
   const connections = useQuery({ queryKey: extKeys.socialConnections(wsId), queryFn: socialApi.connections });
+  const credentials = useQuery({ queryKey: extKeys.flowCredentials(wsId), queryFn: credentialsApi.list });
   const selected = nodes.find((n) => n.selected);
 
   const onConnect: OnConnect = useCallback((c) => setEdges((all) => addEdge(c, all)), [setEdges]);
@@ -679,7 +735,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "comment_children", "publish_social", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "http", "comment_children", "publish_social", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
@@ -727,6 +783,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               step={selected.data.step}
               agents={agents}
               connections={connections.data ?? []}
+              credentials={credentials.data ?? []}
               graph={graph}
               variables={availableVariables(graph, selected.id, agents, samples)}
               onRename={(to) => renameNode(selected.id, to)}

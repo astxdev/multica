@@ -58,6 +58,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"ext_flow_node_run":                 workspaceDelete, // FORK
 	"ext_flow_run":                      workspaceDelete, // FORK
 	"ext_flow_version":                  workspaceDelete, // FORK
+	"ext_flow_credential":               workspaceDelete, // FORK
 	"ext_service":                       workspaceDelete, // FORK
 	"ext_social_connection":             workspaceDelete, // FORK
 	"ext_social_post":                   workspaceDelete, // FORK

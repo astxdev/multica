@@ -165,6 +165,8 @@ function declaredFields(node: FlowNode, agents: FlowAgent[], graph: FlowGraph): 
       return ["caso", "valor"];
     case "wait":
       return ["ate"];
+    case "http":
+      return ["status", "corpo", "tipo"];
     case "set":
       return keysOfJson(node.prompt ?? "");
     case "condition":

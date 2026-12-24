@@ -59,7 +59,7 @@ func (g FlowGraph) validateForTest() error {
 			if strings.TrimSpace(n.Prompt) == "" {
 				return fmt.Errorf("escreva o código do nó %q", n.ID)
 			}
-		case NodeLoop, NodeSwitch, NodeSet, NodeWait:
+		case NodeLoop, NodeSwitch, NodeSet, NodeWait, NodeHTTP:
 			if err := checkNodeConfig(n); err != nil {
 				return err
 			}

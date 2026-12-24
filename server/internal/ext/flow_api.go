@@ -27,6 +27,9 @@ import (
 func (a *API) mountFlows(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(a.requireFlag(FlagFlows))
+		r.Get("/flow-credentials", a.listCredentials)
+		r.Post("/flow-credentials", a.createCredential)
+		r.Delete("/flow-credentials/{id}", a.deleteCredential)
 		r.Get("/flows", a.listFlows)
 		r.Post("/flows", a.createFlow)
 		r.Get("/flows/{id}", a.getFlow)

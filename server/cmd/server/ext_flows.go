@@ -31,6 +31,7 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 	engine := &ext.FlowEngine{
 		Pool:    pool,
 		NextRun: service.ComputeNextRun,
+		Go:      func(f func()) { go f() },
 		CancelTask: func(ctx context.Context, taskID pgtype.UUID) error {
 			_, err := tasks.CancelTask(ctx, taskID)
 			return err

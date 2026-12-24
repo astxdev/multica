@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { FlowCredentialsSection } from "./flow-credentials-section";
 import { FlowEditor } from "./flow-editor";
 import { FlowImportDialog } from "./flow-import-dialog";
 import { flowsApi, type Flow } from "./flows-api";
@@ -71,6 +72,7 @@ export function FlowsTab({ wsId }: { wsId: string }) {
           <Button type="submit" size="sm" disabled={create.isPending}>Criar fluxo</Button>
         </form>
       </Section>
+      <FlowCredentialsSection wsId={wsId} />
       {importing && (
         <FlowImportDialog wsId={wsId} onClose={() => setImporting(false)} onImported={setOpenId} />
       )}
