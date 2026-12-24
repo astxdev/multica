@@ -146,6 +146,36 @@ export function toNodeId(value: string): string {
     .slice(0, 64);
 }
 
+/** The cases of a switch node, one per line. Mirrors switchCases() in flow_nodes.go. */
+export function switchCases(value: string | undefined): string[] {
+  return (value ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+/**
+ * Keeps the connections of a switch node in step with its cases. With the same
+ * number of cases a changed one was renamed; otherwise the connections of the
+ * cases that are gone are dropped.
+ *
+ * @param edges - Editor edges
+ * @param nodeId - The switch node
+ * @param before - Its cases text before the change
+ * @param after - Its cases text after the change
+ */
+export function remapCaseEdges<E extends { source: string; sourceHandle?: string | null }>(
+  edges: E[],
+  nodeId: string,
+  before: string,
+  after: string,
+): E[] {
+  const [old, now] = [switchCases(before), switchCases(after)];
+  return edges.flatMap((edge) => {
+    const handle = edge.sourceHandle ?? "";
+    if (edge.source !== nodeId || handle === "default" || now.includes(handle)) return [edge];
+    const renamed = old.length === now.length ? now[old.indexOf(handle)] : undefined;
+    return renamed === undefined ? [] : [{ ...edge, sourceHandle: renamed }];
+  });
+}
+
 /** Rewrites nos.<from> and nos["<from>"] in JavaScript. Ids only hold [a-z0-9_-]. */
 function renameInCode(code: string, from: string, to: string): string {
   const dotted = /^[a-z_][a-z0-9_]*$/.test(to) ? `nos.${to}` : `nos["${to}"]`;
@@ -214,7 +244,7 @@ export function contractWarnings(graph: FlowGraph, agents: FlowAgent[]): string[
     return node?.type === "agent" ? agents.find((a) => a.id === node.agent_id) : undefined;
   };
   const passThrough = new Set(
-    graph.nodes.filter((n) => n.type === "condition" || n.type === "approval").map((n) => n.id),
+    graph.nodes.filter((n) => n.type === "condition" || n.type === "switch" || n.type === "approval" || n.type === "wait").map((n) => n.id),
   );
   // Ids of the first non-pass-through nodes reachable from nodeId. `seen` also
   // ends the walk on drafts with cycles, which are only rejected on publish.

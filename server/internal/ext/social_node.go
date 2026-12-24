@@ -186,10 +186,7 @@ func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, run flowRun, 
 	if err != nil {
 		return stepResult{}, err
 	}
-	now := time.Now()
-	if e.Now != nil {
-		now = e.Now()
-	}
+	now := e.now()
 	posts, problems, err := planPosts(ctx, tx, run.ws, children, igUser != "", now)
 	if err != nil {
 		return stepResult{}, err

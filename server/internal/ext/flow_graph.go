@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -29,6 +30,15 @@ const (
 	// NodeCode runs the JavaScript in Prompt, which receives entrada, nos and,
 	// inside a loop, item and indice; what it returns is the output.
 	NodeCode = "code"
+	// NodeSwitch sends the run down the output named after the value of Field,
+	// or "default". Value holds the cases, one per line.
+	NodeSwitch = "switch"
+	// NodeSet builds data from the JSON in Prompt, whose strings may hold
+	// placeholders.
+	NodeSet = "set"
+	// NodeWait holds its branch for Value units of time; Operator is "minutes",
+	// "hours" or "days".
+	NodeWait = "wait"
 	// NodeCommentChildren waits for every sub-issue of an earlier agent step to
 	// finish, then comments on each one mentioning an agent. Config: Field is the
 	// id of the agent node whose issue holds the sub-issues, AgentID the agent
@@ -162,8 +172,8 @@ func (g FlowGraph) Validate() error {
 			if strings.TrimSpace(n.Prompt) == "" {
 				return fmt.Errorf("escreva o código do nó %q", n.ID)
 			}
-		case NodeLoop:
-			if err := checkLoopConfig(n); err != nil {
+		case NodeLoop, NodeSwitch, NodeSet, NodeWait:
+			if err := checkNodeConfig(n); err != nil {
 				return err
 			}
 		case NodeAgent:
@@ -209,6 +219,10 @@ func (g FlowGraph) Validate() error {
 			if e.Handle != handleItem && e.Handle != handleDone {
 				return fmt.Errorf("as saídas do loop %q precisam ser item ou depois", e.Source)
 			}
+		} else if src.Type == NodeSwitch {
+			if !slices.Contains(branchHandles(src), e.Handle) {
+				return fmt.Errorf("o nó %q tem uma conexão em uma saída que não existe mais", e.Source)
+			}
 		} else if e.Handle != "" {
 			return fmt.Errorf("o nó %q não tem saídas nomeadas", e.Source)
 		}
@@ -229,6 +243,10 @@ func (g FlowGraph) Validate() error {
 		case n.Type == NodeOutput:
 			if len(out[n.ID]) != 0 {
 				return fmt.Errorf("o nó de saída %q não pode ter conexões saindo dele", n.ID)
+			}
+		case n.Type == NodeSwitch:
+			if len(out[n.ID]) != len(branchHandles(n)) && (inBody[n.ID] == "" || end) {
+				return fmt.Errorf("conecte todas as saídas do nó %q, incluindo a default", n.ID)
 			}
 		case n.Type == NodeCondition:
 			if len(out[n.ID]) != 2 && (inBody[n.ID] == "" || end) {
@@ -314,7 +332,7 @@ func (g FlowGraph) checkReferences() error {
 			}
 			paths = append(paths, "nos."+source)
 		}
-		if n.Type == NodeLoop {
+		if n.Type == NodeLoop || n.Type == NodeSwitch {
 			paths = append(paths, strings.TrimSpace(n.Field))
 		}
 		before := g.ancestors(n.ID)

@@ -9,7 +9,7 @@
 "use client";
 
 import "@xyflow/react/dist/style.css";
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   Background,
@@ -20,6 +20,7 @@ import {
   addEdge,
   useEdgesState,
   useNodesState,
+  useUpdateNodeInternals,
   type Edge,
   type Node,
   type NodeProps,
@@ -33,7 +34,9 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
   contractWarnings,
   flowsApi,
+  remapCaseEdges,
   renameInNode,
+  switchCases,
   toNodeId,
   type FlowAgent,
   type FlowDetail,
@@ -60,6 +63,9 @@ const TYPE_LABELS: Record<string, string> = {
   join: "Junção",
   loop: "Para cada item",
   code: "Código (JavaScript)",
+  switch: "Escolha (switch)",
+  set: "Montar dados",
+  wait: "Esperar",
   comment_children: "Comentar nas sub-issues",
   publish_social: "Publicar no Facebook/Instagram",
   output: "Saída",
@@ -89,6 +95,25 @@ type TestControls = {
 };
 const TestRunContext = createContext<TestControls | null>(null);
 
+/** One labelled output per case, plus the one taken when none matches. */
+function SwitchOutputs(props: { id: string; cases: string | undefined }) {
+  const handles = [...switchCases(props.cases), "default"];
+  const key = handles.join("\n");
+  // React Flow only finds handles added after mounting when told to.
+  const update = useUpdateNodeInternals();
+  useEffect(() => update(props.id), [key, props.id, update]);
+  return (
+    <div className="mt-1 space-y-1">
+      {handles.map((handle) => (
+        <div key={handle} className="relative text-right text-caption text-muted-foreground">
+          {handle === "default" ? "nenhum dos casos" : handle}
+          <Handle type="source" id={handle} position={Position.Right} style={{ right: -12 }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function StepNodeView({ data, selected }: NodeProps<StepNode>) {
   const status = useContext(RunStatusContext)[data.step.id];
   const test = useContext(TestRunContext);
@@ -107,6 +132,8 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
           <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} />
           <p className="mt-1 text-right text-caption text-muted-foreground">sim ↗ · não ↘</p>
         </>
+      ) : type === "switch" ? (
+        <SwitchOutputs id={id} cases={data.step.value} />
       ) : type === "loop" ? (
         <>
           <Handle type="source" id="item" position={Position.Right} style={{ top: "30%" }} />
@@ -297,6 +324,51 @@ function NodePanel(props: {
           Espera todos os ramos ligados a ele e reúne as saídas. Use nos.{step.id}.saida.nome_do_no para ler a de cada um.
         </p>
       )}
+      {step.type === "switch" && (
+        <>
+          <VariableField
+            label="Campo"
+            mode="path"
+            value={step.field ?? ""}
+            placeholder="nos.triagem.saida.tipo"
+            onChange={(field) => onChange({ field })}
+            variables={props.variables}
+            problems={referenceProblems(step.field ?? "", "path", props.graph, step.id)}
+          />
+          <label className={FIELD}>
+            <span className={LABEL}>Casos (um por linha, até 10)</span>
+            <Textarea rows={5} value={step.value ?? ""} onChange={(e) => onChange({ value: e.target.value })} />
+            <span className="block text-caption text-muted-foreground">
+              Cada caso vira uma saída. O fluxo segue pela que for igual ao campo, ou por “nenhum dos casos”.
+            </span>
+          </label>
+        </>
+      )}
+      {step.type === "set" && (
+        <VariableField
+          label="Dados (JSON)"
+          mode="template"
+          value={step.prompt ?? ""}
+          onChange={(prompt) => onChange({ prompt })}
+          variables={props.variables}
+          problems={referenceProblems(step.prompt ?? "", "template", props.graph, step.id)}
+          hint={'Ex.: {"nome": "{{entrada.nome}}"}. Deixe a variável entre aspas; se o texto for só ela, o tipo (número, lista) é mantido.'}
+        />
+      )}
+      {step.type === "wait" && (
+        <div className="flex items-end gap-2">
+          <label className={FIELD}>
+            <span className={LABEL}>Esperar</span>
+            <Input type="number" min={1} value={step.value ?? ""} onChange={(e) => onChange({ value: e.target.value })} />
+          </label>
+          <NativeSelect size="sm" aria-label="Unidade" value={step.operator ?? ""} onChange={(e) => onChange({ operator: e.target.value })}>
+            <NativeSelectOption value="">escolha</NativeSelectOption>
+            <NativeSelectOption value="minutes">minutos</NativeSelectOption>
+            <NativeSelectOption value="hours">horas</NativeSelectOption>
+            <NativeSelectOption value="days">dias</NativeSelectOption>
+          </NativeSelect>
+        </div>
+      )}
       {step.type === "code" && (
         <label className={FIELD}>
           <span className={LABEL}>Código</span>
@@ -484,8 +556,16 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
     const step: FlowNode = { id: `${type}_${i}`, type, position: { x: 240 * nodes.length, y: 80 } };
     setNodes((all) => [...all, { id: step.id, type: "step", position: step.position, data: { step } }]);
   };
-  const patchNode = (id: string, patch: Partial<FlowNode>) =>
+  const patchNode = (id: string, patch: Partial<FlowNode>) => {
+    const step = nodes.find((n) => n.id === id)?.data.step;
+    if (step?.type === "switch" && patch.value !== undefined) {
+      const after = patch.value;
+      setEdges((all) =>
+        remapCaseEdges(all, id, step.value ?? "", after).map((e) => ({ ...e, id: `${e.source}:${e.sourceHandle ?? ""}:${e.target}` })),
+      );
+    }
     setNodes((all) => all.map((n) => (n.id === id ? { ...n, data: { step: { ...n.data.step, ...patch } } } : n)));
+  };
   // The id is also the node's visible name, so a rename has to carry over to
   // edges and to the references other nodes hold. Returns false when rejected.
   const renameNode = (from: string, to: string): boolean => {
@@ -599,7 +679,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "join", "loop", "code", "comment_children", "publish_social", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "comment_children", "publish_social", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>

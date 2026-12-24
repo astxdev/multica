@@ -10,7 +10,7 @@
  * const variables = availableVariables(graph, "copywriter", agents, samples)
  */
 import { z } from "zod";
-import type { FlowAgent, FlowGraph, FlowNode } from "./flows-api";
+import { switchCases, type FlowAgent, type FlowGraph, type FlowNode } from "./flows-api";
 
 export type FlowVariable = {
   /** Path as the engine reads it, without braces: nos.analista.saida.volume */
@@ -112,7 +112,7 @@ function itemSamples(list: string, samples: FlowSamples): unknown[] {
 }
 
 /** Above this, every branch combination is not worth enumerating. */
-const MAX_CONDITIONS = 12;
+const MAX_OUTCOMES = 4096;
 
 /** Nodes that run when each condition takes the given handle. Mirrors frontier() in flow_state.go. */
 function executedNodes(graph: FlowGraph, branches: Map<string, string>): Set<string> {
@@ -131,14 +131,27 @@ function executedNodes(graph: FlowGraph, branches: Map<string, string>): Set<str
 }
 
 /**
- * Every way the conditions of the graph can go. A node that runs in one of them
- * without another may find that other one's output missing.
+ * Every way the conditions and switches of the graph can go. A node that runs in
+ * one of them without another may find that other one's output missing.
  */
 function branchOutcomes(graph: FlowGraph): Set<string>[] {
-  const conditions = graph.nodes.filter((n) => n.type === "condition").slice(0, MAX_CONDITIONS);
-  return Array.from({ length: 2 ** conditions.length }, (_, mask) =>
-    executedNodes(graph, new Map(conditions.map((c, i) => [c.id, mask & (1 << i) ? "true" : "false"]))),
-  );
+  let choices: [string, string][][] = [[]];
+  for (const node of graph.nodes) {
+    const handles = node.type === "condition" ? ["true", "false"]
+      : node.type === "switch" ? [...switchCases(node.value), "default"]
+      : [];
+    if (handles.length === 0 || choices.length * handles.length > MAX_OUTCOMES) continue;
+    choices = choices.flatMap((chosen) => handles.map((handle): [string, string][] => [...chosen, [node.id, handle]]));
+  }
+  return choices.map((chosen) => executedNodes(graph, new Map(chosen)));
+}
+
+function keysOfJson(text: string): string[] {
+  try {
+    return Object.keys(asRecord(JSON.parse(text)) ?? {});
+  } catch {
+    return []; // still being typed
+  }
 }
 
 /** Fields a node is known to produce even if it has never run. */
@@ -148,6 +161,12 @@ function declaredFields(node: FlowNode, agents: FlowAgent[], graph: FlowGraph): 
       return graph.edges.filter((e) => e.target === node.id).map((e) => e.source);
     case "loop":
       return ["itens", "total"];
+    case "switch":
+      return ["caso", "valor"];
+    case "wait":
+      return ["ate"];
+    case "set":
+      return keysOfJson(node.prompt ?? "");
     case "condition":
       return ["resultado"];
     case "approval":
