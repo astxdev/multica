@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import type { FlowRunDetail } from "./flows-api";
+import { IterationList } from "./flow-iterations";
 
 type NodeRecord = FlowRunDetail["nodes"][number];
 
@@ -74,21 +75,27 @@ export function activeNodes(run: FlowRunDetail): string[] {
   return run.current_node ? [run.current_node] : [];
 }
 
-/** One pair of buttons per pending approval, named when there is more than one. */
-export function ApprovalButtons(props: {
-  run: FlowRunDetail;
-  busy: boolean;
-  onDecide: (approve: boolean, nodeId: string) => void;
-}) {
+type Decide = (approve: boolean, nodeId: string, runId: string) => void;
+
+/**
+ * One pair of buttons per pending approval, including those of loop items,
+ * each named when there is more than one.
+ */
+export function ApprovalButtons(props: { run: FlowRunDetail; busy: boolean; onDecide: Decide }) {
   const { run, busy } = props;
   if (run.status !== "running" && run.status !== "waiting_approval") return null;
-  const pending = run.nodes.filter((n) => n.status === "waiting_approval").map((n) => n.node_id);
-  return pending.map((nodeId) => (
-    <span key={nodeId} className="flex items-center gap-2">
-      <Button size="sm" disabled={busy} onClick={() => props.onDecide(true, nodeId)}>
-        {pending.length > 1 ? `Aprovar ${nodeId}` : "Aprovar"}
+  const pending = run.nodes.flatMap((n) => [
+    ...(n.status === "waiting_approval" ? [{ runId: run.id, nodeId: n.node_id, label: n.node_id }] : []),
+    ...n.iterations.flatMap((item) =>
+      item.waiting.map((nodeId) => ({ runId: item.id, nodeId, label: `${nodeId} (item ${item.index})` })),
+    ),
+  ]);
+  return pending.map(({ runId, nodeId, label }) => (
+    <span key={`${runId}:${nodeId}`} className="flex items-center gap-2">
+      <Button size="sm" disabled={busy} onClick={() => props.onDecide(true, nodeId, runId)}>
+        {pending.length > 1 || runId !== run.id ? `Aprovar ${label}` : "Aprovar"}
       </Button>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => props.onDecide(false, nodeId)}>Negar</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => props.onDecide(false, nodeId, runId)}>Negar</Button>
     </span>
   ));
 }
@@ -118,7 +125,7 @@ export function TestBar(props: {
   run: FlowRunDetail;
   busy: boolean;
   onStep: (untilEnd: boolean) => void;
-  onDecide: (approve: boolean, nodeId: string) => void;
+  onDecide: Decide;
   onCancel: () => void;
   onClose: () => void;
 }) {
@@ -176,7 +183,7 @@ export function NodeTestResult(props: {
 }
 
 /** Full input and output of a node, for the side panel. */
-export function NodeTestDetails(props: { record: NodeRecord }) {
+export function NodeTestDetails(props: { wsId: string; record: NodeRecord }) {
   const { record } = props;
   const block = "max-h-72 overflow-auto rounded-lg border border-surface-border p-2 font-mono text-caption break-words whitespace-pre-wrap";
   return (
@@ -194,6 +201,7 @@ export function NodeTestDetails(props: { record: NodeRecord }) {
           <pre className={block}>{show(record.output)}</pre>
         </div>
       )}
+      <IterationList wsId={props.wsId} items={record.iterations} />
       {record.error && <p className="text-caption break-words text-destructive">{record.error}</p>}
       {record.input == null && record.output == null && !record.error && (
         <p className="text-caption text-muted-foreground">Ainda sem resultado.</p>

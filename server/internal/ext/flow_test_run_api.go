@@ -45,6 +45,9 @@ func (g FlowGraph) validateForTest() error {
 	if err := g.checkCycle(); err != nil {
 		return err
 	}
+	if err := g.checkLoops(); err != nil {
+		return err
+	}
 	reachable := g.reachable()
 	for _, n := range g.Nodes {
 		if !reachable[n.ID] {
@@ -52,6 +55,10 @@ func (g FlowGraph) validateForTest() error {
 		}
 		switch n.Type {
 		case NodeTrigger, NodeApproval, NodeOutput, NodeJoin:
+		case NodeLoop:
+			if err := checkLoopConfig(n); err != nil {
+				return err
+			}
 		case NodeAgent:
 			if n.AgentID == "" {
 				return fmt.Errorf("escolha o agente do nó %q", n.ID)
@@ -183,7 +190,7 @@ func (a *API) stepTestRun(w http.ResponseWriter, r *http.Request) {
 	}
 	tag, err := a.DB.Exec(r.Context(), `
 		UPDATE ext_flow_run SET status = 'running', graph = $3, step_mode = $4
-		WHERE workspace_id = $1 AND id = $2 AND graph IS NOT NULL AND status = 'paused' AND current_node = ANY($5) AND active_nodes <@ $5::text[]`,
+		WHERE workspace_id = $1 AND id = $2 AND graph IS NOT NULL AND parent_run_id IS NULL AND status = 'paused' AND current_node = ANY($5) AND active_nodes <@ $5::text[]`,
 		ws, id, graph, !in.UntilEnd, ids)
 	switch {
 	case err != nil:
@@ -234,11 +241,17 @@ func (a *API) rerunTestNode(w http.ResponseWriter, r *http.Request) {
 		  UPDATE ext_flow_run r
 		  SET status = 'running', step_mode = TRUE, graph = $3, current_node = $4, active_nodes = ARRAY[$4::text],
 		    error = '', output = NULL, completed_at = NULL
-		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.graph IS NOT NULL
+		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.graph IS NOT NULL AND r.parent_run_id IS NULL
 		    AND r.status IN ('paused', 'completed', 'failed')
 		    AND EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.node_id = $4 AND n.status <> 'skipped')
 		    AND NOT EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.status IN ('running', 'waiting_approval'))
+		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_run_id = r.id AND c.status IN ('running', 'waiting_approval'))
 		  RETURNING r.id),
+		items AS (
+		  SELECT c.id FROM ext_flow_run c JOIN ext_flow_node_run n ON n.id = c.parent_step_id
+		  JOIN run ON run.id = n.run_id WHERE n.node_id = ANY($5)),
+		item_steps AS (DELETE FROM ext_flow_node_run n USING items WHERE n.run_id = items.id),
+		item_runs AS (DELETE FROM ext_flow_run c USING items WHERE c.id = items.id),
 		stale AS (
 		  DELETE FROM ext_flow_node_run n USING run WHERE n.run_id = run.id AND n.node_id = ANY($5))
 		SELECT count(*) FROM run`, ws, id, graph, in.NodeID, after).Scan(&updated)

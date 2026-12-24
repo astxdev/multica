@@ -91,7 +91,7 @@ func (e *FlowEngine) Tick(ctx context.Context) error {
 	if err := e.fireSchedules(ctx); err != nil {
 		return err
 	}
-	rows, err := e.Pool.Query(ctx, `SELECT id FROM ext_flow_run WHERE status IN ('running', 'waiting_approval') ORDER BY created_at LIMIT 100`)
+	rows, err := e.Pool.Query(ctx, `SELECT id FROM ext_flow_run WHERE status IN ('running', 'waiting_approval') ORDER BY created_at LIMIT 1000`)
 	if err != nil {
 		return fmt.Errorf("list running runs: %w", err)
 	}
@@ -103,6 +103,9 @@ func (e *FlowEngine) Tick(ctx context.Context) error {
 		if err := e.Advance(ctx, id); err != nil {
 			slog.Error("flows: advance failed", "run_id", util.UUIDToString(id), "error", err)
 		}
+	}
+	if err := e.stopChildRuns(ctx); err != nil {
+		return err
 	}
 	rows, err = e.Pool.Query(ctx, `
 		SELECT DISTINCT r.id FROM ext_flow_run r
@@ -133,7 +136,8 @@ func (e *FlowEngine) stopCancelledRun(ctx context.Context, runID pgtype.UUID) er
 	// An agent step records its input before its issue is created, so only a
 	// running step with an input can still be getting one.
 	rows, err := e.Pool.Query(ctx, `
-		SELECT n.id, n.issue_id, n.status = 'running' AND n.input IS NOT NULL,
+		SELECT n.id, n.issue_id, n.status = 'running' AND n.input IS NOT NULL
+		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id),
 		  n.started_at < now() - interval '1 minute',
 		  CASE r.status WHEN 'failed' THEN 'interrompido porque outro ramo falhou' ELSE 'execução cancelada' END
 		FROM ext_flow_node_run n JOIN ext_flow_run r ON r.id = n.run_id
@@ -206,9 +210,11 @@ func (e *FlowEngine) cancelIssueTasks(ctx context.Context, issueID pgtype.UUID) 
 type flowRun struct {
 	id, ws, createdBy pgtype.UUID
 	name              string
-	graph             FlowGraph
-	stepMode, test    bool
-	input             []byte
+	// graph is what this run executes; full also holds the loop bodies.
+	graph, full    FlowGraph
+	stepMode, test bool
+	item           int // 1-based position in a loop; 0 for a top-level run
+	input          []byte
 }
 
 // stepRecord is the persisted state of one node of a run.
@@ -250,21 +256,27 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	run := flowRun{id: runID}
 	var graphRaw []byte
 	err = tx.QueryRow(ctx, `
-		SELECT r.workspace_id, r.created_by, r.input, COALESCE(r.graph, v.graph), f.name, r.step_mode, r.graph IS NOT NULL
+		SELECT r.workspace_id, r.created_by, r.input, COALESCE(r.graph, v.graph), f.name, r.step_mode,
+		  -- An item of a loop is a test only if the run it belongs to is one.
+		  CASE WHEN r.parent_run_id IS NULL THEN r.graph IS NOT NULL
+		    ELSE EXISTS (SELECT 1 FROM ext_flow_run p WHERE p.id = r.parent_run_id AND p.graph IS NOT NULL) END,
+		  COALESCE(r.loop_index, 0)
 		FROM ext_flow_run r
 		LEFT JOIN ext_flow_version v ON v.id = r.version_id
 		JOIN ext_flow f ON f.id = r.flow_id
 		WHERE r.id = $1 AND r.status IN ('running', 'waiting_approval')
-		FOR UPDATE OF r SKIP LOCKED`, runID).Scan(&run.ws, &run.createdBy, &run.input, &graphRaw, &run.name, &run.stepMode, &run.test)
+		  AND NOT EXISTS (SELECT 1 FROM ext_flow_run p WHERE p.id = r.parent_run_id AND p.status IN ('failed', 'cancelled'))
+		FOR UPDATE OF r SKIP LOCKED`, runID).Scan(&run.ws, &run.createdBy, &run.input, &graphRaw, &run.name, &run.stepMode, &run.test, &run.item)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // finished, paused, or being advanced elsewhere
 	}
 	if err != nil {
 		return fmt.Errorf("lock run: %w", err)
 	}
-	if err := json.Unmarshal(graphRaw, &run.graph); err != nil {
+	if err := json.Unmarshal(graphRaw, &run.full); err != nil {
 		return fmt.Errorf("decode graph: %w", err)
 	}
+	run.graph = run.full.outer()
 
 	steps, err := loadSteps(ctx, tx, runID)
 	if err != nil {
@@ -493,6 +505,12 @@ func (e *FlowEngine) settleRun(ctx context.Context, tx pgx.Tx, run flowRun, step
 				return err
 			}
 		}
+		if run.item > 0 {
+			var err error
+			if raw, err = run.itemOutput(steps); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(ctx, `UPDATE ext_flow_run SET status = 'completed', output = $2, active_nodes = '{}', completed_at = now() WHERE id = $1`, run.id, raw)
 		return err
 	}
@@ -506,6 +524,26 @@ func (e *FlowEngine) settleRun(ctx context.Context, tx pgx.Tx, run flowRun, step
 	}
 	_, err := tx.Exec(ctx, `UPDATE ext_flow_run SET status = $2, current_node = $3, active_nodes = $4 WHERE id = $1`, run.id, state, active[0], active)
 	return err
+}
+
+// itemOutput is the result of one loop iteration: what the nodes that end the
+// body answered. One is the result itself; several are keyed by node.
+func (r flowRun) itemOutput(steps map[string]stepRecord) ([]byte, error) {
+	continues := map[string]bool{}
+	for _, e := range r.graph.Edges {
+		continues[e.Source] = true
+	}
+	outputs := map[string]json.RawMessage{}
+	var only json.RawMessage
+	for _, n := range r.graph.Nodes {
+		if s := steps[n.ID]; !continues[n.ID] && n.Type != NodeTrigger && s.Status == stepCompleted {
+			outputs[n.ID], only = s.Output, s.Output
+		}
+	}
+	if len(outputs) > 1 {
+		return json.Marshal(outputs)
+	}
+	return only, nil
 }
 
 // runNode starts or checks one running step. It only returns an error for
@@ -533,6 +571,9 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 			}
 		}
 		return finished(out), nil
+
+	case NodeLoop:
+		return e.runLoop(ctx, tx, run, node, step, scope)
 
 	case NodeApproval:
 		message, err := scope.render(node.Prompt)
@@ -660,7 +701,7 @@ func (e *FlowEngine) startAgent(ctx context.Context, run flowRun, in agentStart)
 	if errors.Is(err, pgx.ErrNoRows) {
 		issueID, err = e.CreateIssue(ctx, AgentIssue{
 			WorkspaceID: run.ws, AgentID: in.agentID, CreatorID: run.createdBy,
-			Title:       fmt.Sprintf("[%s] %s", run.name, in.nodeID),
+			Title:       run.issueTitle(in.nodeID),
 			Description: in.prompt + "\n\n---\nEtapa de um fluxo automatizado. O texto final da sua resposta é a saída desta etapa; se ela tiver campos, responda só com um objeto JSON.\n" + marker,
 		})
 	}
@@ -674,6 +715,13 @@ func (e *FlowEngine) startAgent(ctx context.Context, run flowRun, in agentStart)
 	}
 	_, err = e.Pool.Exec(ctx, `UPDATE ext_flow_node_run SET issue_id = $2 WHERE id = $1 AND issue_id IS NULL`, in.nodeRunID, issueID)
 	return err
+}
+
+func (r flowRun) issueTitle(nodeID string) string {
+	if r.item > 0 {
+		return fmt.Sprintf("[%s] %s (item %d)", r.name, nodeID, r.item)
+	}
+	return fmt.Sprintf("[%s] %s", r.name, nodeID)
 }
 
 func (e *FlowEngine) taskOutcome(ctx context.Context, issueID, agentID pgtype.UUID) (TaskOutcome, error) {
@@ -694,11 +742,20 @@ func (e *FlowEngine) taskOutcome(ctx context.Context, issueID, agentID pgtype.UU
 // scope is the data nodes can reference: the run input and the outputs of the
 // completed steps.
 func (r flowRun) scope(steps map[string]stepRecord) (flowScope, error) {
-	var entrada any
-	if err := json.Unmarshal(r.input, &entrada); err != nil {
+	var input any
+	if err := json.Unmarshal(r.input, &input); err != nil {
 		return nil, fmt.Errorf("decode run input: %w", err)
 	}
+	out := flowScope{"entrada": input}
 	nodes := map[string]any{}
+	// The input of a loop item is already a scope: the parent's data plus the
+	// item.
+	if item, ok := input.(map[string]any); ok && r.item > 0 {
+		out = flowScope(item)
+		if before, ok := item["nos"].(map[string]any); ok {
+			nodes = before
+		}
+	}
 	for id, s := range steps {
 		if s.Status != stepCompleted {
 			continue
@@ -711,7 +768,8 @@ func (r flowRun) scope(steps map[string]stepRecord) (flowScope, error) {
 		}
 		nodes[id] = map[string]any{"saida": output}
 	}
-	return flowScope{"entrada": entrada, "nos": nodes}, nil
+	out["nos"] = nodes
+	return out, nil
 }
 
 // fireSchedules starts a run for every active service whose cron is due.

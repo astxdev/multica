@@ -473,7 +473,7 @@ func (a *API) listFlowRuns(w http.ResponseWriter, r *http.Request) {
 	if err := a.DB.QueryRow(r.Context(), `
 		SELECT COALESCE(jsonb_agg(x), '[]') FROM (
 		  SELECT id, status, trigger, error, created_at, completed_at FROM ext_flow_run
-		  WHERE workspace_id = $1 AND flow_id = $2 ORDER BY created_at DESC LIMIT 50) x`, ws, id).Scan(&out); err != nil {
+		  WHERE workspace_id = $1 AND flow_id = $2 AND parent_run_id IS NULL ORDER BY created_at DESC LIMIT 50) x`, ws, id).Scan(&out); err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to list runs")
 		return
 	}
@@ -498,14 +498,16 @@ func (a *API) getFlowRun(w http.ResponseWriter, r *http.Request) {
 		    SELECT jsonb_agg(jsonb_build_object('node_id', n.node_id, 'status', n.status, 'input', n.input, 'output', n.output,
 		      'error', n.error, 'issue_id', n.issue_id, 'started_at', n.started_at, 'completed_at', n.completed_at,
 		      'models', COALESCE(u.models, ''), 'input_tokens', COALESCE(u.input_tokens, 0),
-		      'output_tokens', COALESCE(u.output_tokens, 0), 'cost_usd', u.ticks / 1e10) ORDER BY n.started_at)
+		      'output_tokens', COALESCE(u.output_tokens, 0), 'cost_usd', u.ticks / 1e10,
+		      'iterations', COALESCE((`+loopIterations+`), '[]')) ORDER BY n.started_at)
 		    FROM ext_flow_node_run n
 		    LEFT JOIN LATERAL (
 		      SELECT string_agg(DISTINCT tu.model, ', ') AS models,
 		        sum(tu.input_tokens + tu.cache_read_tokens + tu.cache_write_tokens) AS input_tokens,
 		        sum(tu.output_tokens) AS output_tokens, sum(tu.cost_usd_ticks) AS ticks
 		      FROM agent_task_queue t JOIN task_usage tu ON tu.task_id = t.id
-		      WHERE t.issue_id = n.issue_id) u ON true
+		      WHERE t.issue_id = n.issue_id OR t.issue_id IN (
+		        SELECT s.issue_id FROM ext_flow_run c JOIN ext_flow_node_run s ON s.run_id = c.id WHERE c.parent_step_id = n.id)) u ON true
 		    WHERE n.run_id = r.id), '[]'))
 		FROM ext_flow_run r WHERE r.workspace_id = $1 AND r.id = $2`, ws, id).Scan(&out)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -609,16 +611,33 @@ func (a *API) retryFlowRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Open steps still belong to the executor, which is stopping their tasks.
+	// Open steps and loop items still belong to the executor, which is stopping
+	// their tasks. A failed loop step is reopened instead of deleted, so the
+	// items that finished are kept.
 	var updated int
 	err := a.DB.QueryRow(r.Context(), `
 		WITH run AS (
 		  UPDATE ext_flow_run r SET status = 'running', error = '', completed_at = NULL
-		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.status = 'failed'
+		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.status = 'failed' AND r.parent_run_id IS NULL
 		    AND NOT EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.status IN ('running', 'waiting_approval'))
+		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c LEFT JOIN ext_flow_node_run n ON n.run_id = c.id
+		      WHERE c.parent_run_id = r.id
+		        AND (c.status IN ('running', 'waiting_approval') OR n.status IN ('running', 'waiting_approval')))
 		  RETURNING r.id),
+		reopened AS (
+		  UPDATE ext_flow_node_run n SET status = 'running', error = '', completed_at = NULL
+		  FROM run WHERE n.run_id = run.id AND n.status IN ('failed', 'cancelled')
+		    AND EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id)
+		  RETURNING n.id),
 		node AS (
-		  DELETE FROM ext_flow_node_run n USING run WHERE n.run_id = run.id AND n.status IN ('failed', 'cancelled'))
+		  DELETE FROM ext_flow_node_run n USING run WHERE n.run_id = run.id AND n.status IN ('failed', 'cancelled')
+		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id)),
+		items AS (
+		  UPDATE ext_flow_run c SET status = 'running', error = '', completed_at = NULL
+		  FROM reopened WHERE c.parent_step_id = reopened.id AND c.status IN ('failed', 'cancelled')
+		  RETURNING c.id),
+		item_steps AS (
+		  DELETE FROM ext_flow_node_run n USING items WHERE n.run_id = items.id AND n.status IN ('failed', 'cancelled'))
 		SELECT count(*) FROM run`, ws, id).Scan(&updated)
 	switch {
 	case err != nil:
@@ -641,7 +660,7 @@ func (a *API) cancelFlowRun(w http.ResponseWriter, r *http.Request) {
 	}
 	tag, err := a.DB.Exec(r.Context(), `
 		UPDATE ext_flow_run SET status = 'cancelled', completed_at = now()
-		WHERE workspace_id = $1 AND id = $2 AND status IN ('running', 'paused', 'waiting_approval')`, ws, id)
+		WHERE workspace_id = $1 AND id = $2 AND parent_run_id IS NULL AND status IN ('running', 'paused', 'waiting_approval')`, ws, id)
 	switch {
 	case err != nil:
 		respondError(w, http.StatusInternalServerError, "failed to cancel run")
