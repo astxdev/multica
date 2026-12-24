@@ -34,6 +34,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `apps/web/app/globals.css` | `@source` do Tailwind para o pacote do fork |
 | `apps/web/package.json` | Dependência `@multica/ext-agents` |
 | `Dockerfile.web` | Copia o `package.json` de `packages/ext-agents` |
+| `server/go.mod` | Dependência `github.com/dop251/goja` (nó de código dos fluxos), que atualiza `golang.org/x/text` e `x/sync` |
 
 ## Feature flags
 

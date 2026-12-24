@@ -59,6 +59,7 @@ const TYPE_LABELS: Record<string, string> = {
   approval: "Aprovação humana",
   join: "Junção",
   loop: "Para cada item",
+  code: "Código (JavaScript)",
   comment_children: "Comentar nas sub-issues",
   publish_social: "Publicar no Facebook/Instagram",
   output: "Saída",
@@ -295,6 +296,22 @@ function NodePanel(props: {
         <p className="text-caption text-muted-foreground">
           Espera todos os ramos ligados a ele e reúne as saídas. Use nos.{step.id}.saida.nome_do_no para ler a de cada um.
         </p>
+      )}
+      {step.type === "code" && (
+        <label className={FIELD}>
+          <span className={LABEL}>Código</span>
+          <Textarea
+            rows={14}
+            className="font-mono text-caption"
+            spellCheck={false}
+            placeholder={"return { total: entrada.valores.length };"}
+            value={step.prompt ?? ""}
+            onChange={(e) => onChange({ prompt: e.target.value })}
+          />
+          <span className="block text-caption text-muted-foreground">
+            O que o código devolver com return é a saída do nó. Ele recebe entrada, nos (ex.: nos.busca.saida) e, dentro de um loop, item e indice. Não tem acesso a rede nem a arquivos; limite de 3 segundos e 128 MB.
+          </span>
+        </label>
       )}
       {step.type === "loop" && (
         <>
@@ -582,7 +599,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "join", "loop", "comment_children", "publish_social", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "join", "loop", "code", "comment_children", "publish_social", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
