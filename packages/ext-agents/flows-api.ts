@@ -19,6 +19,7 @@ const nodeSchema = z.object({
   operator: z.string().optional(),
   value: z.string().optional(),
   headers: z.string().optional(),
+  retries: z.string().optional(),
 });
 
 const graphSchema = z.object({
@@ -96,6 +97,8 @@ const runDetailSchema = z.object({
           status: z.string().default(""),
           error: z.string().default(""),
           waiting: z.array(z.string()).catch([]),
+          trigger: z.string().default(""),
+          nested: z.array(z.object({ run_id: z.string(), node_id: z.string() })).catch([]),
         }))
         .catch([]),
     }))

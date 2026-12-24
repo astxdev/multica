@@ -227,10 +227,15 @@ func (a *API) deleteFlow(w http.ResponseWriter, r *http.Request) {
 	// One statement, so the flow and everything hanging off it go together.
 	var deleted int
 	err := a.DB.QueryRow(r.Context(), `
-		WITH f AS (DELETE FROM ext_flow WHERE workspace_id = $1 AND id = $2 RETURNING id),
+		WITH RECURSIVE f AS (DELETE FROM ext_flow WHERE workspace_id = $1 AND id = $2 RETURNING id),
 		     s AS (DELETE FROM ext_service WHERE flow_id IN (SELECT id FROM f)),
 		     v AS (DELETE FROM ext_flow_version WHERE flow_id IN (SELECT id FROM f)),
-		     r AS (DELETE FROM ext_flow_run WHERE flow_id IN (SELECT id FROM f) RETURNING id),
+		     d AS (
+		       -- Its runs, and the runs of other flows that those created.
+		       SELECT id FROM ext_flow_run WHERE flow_id IN (SELECT id FROM f)
+		       UNION
+		       SELECT c.id FROM ext_flow_run c JOIN d ON c.parent_run_id = d.id),
+		     r AS (DELETE FROM ext_flow_run WHERE id IN (SELECT id FROM d) RETURNING id),
 		     n AS (DELETE FROM ext_flow_node_run WHERE run_id IN (SELECT id FROM r))
 		SELECT count(*) FROM f`, ws, id).Scan(&deleted)
 	switch {
@@ -510,7 +515,11 @@ func (a *API) getFlowRun(w http.ResponseWriter, r *http.Request) {
 		        sum(tu.output_tokens) AS output_tokens, sum(tu.cost_usd_ticks) AS ticks
 		      FROM agent_task_queue t JOIN task_usage tu ON tu.task_id = t.id
 		      WHERE t.issue_id = n.issue_id OR t.issue_id IN (
-		        SELECT s.issue_id FROM ext_flow_run c JOIN ext_flow_node_run s ON s.run_id = c.id WHERE c.parent_step_id = n.id)) u ON true
+		        WITH RECURSIVE d AS (
+		          SELECT id FROM ext_flow_run WHERE parent_step_id = n.id
+		          UNION ALL
+		          SELECT c.id FROM ext_flow_run c JOIN d ON c.parent_run_id = d.id)
+		        SELECT s.issue_id FROM ext_flow_node_run s JOIN d ON s.run_id = d.id)) u ON true
 		    WHERE n.run_id = r.id), '[]'))
 		FROM ext_flow_run r WHERE r.workspace_id = $1 AND r.id = $2`, ws, id).Scan(&out)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -614,33 +623,41 @@ func (a *API) retryFlowRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Open steps and loop items still belong to the executor, which is stopping
-	// their tasks. A failed loop step is reopened instead of deleted, so the
-	// items that finished are kept.
+	// Open steps and child runs still belong to the executor, which is stopping
+	// their tasks. A failed loop or sub-flow step is reopened instead of
+	// deleted, all the way down, so what had finished is kept.
 	var updated int
 	err := a.DB.QueryRow(r.Context(), `
-		WITH run AS (
+		WITH RECURSIVE run AS (
 		  UPDATE ext_flow_run r SET status = 'running', error = '', completed_at = NULL
 		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.status = 'failed' AND r.parent_run_id IS NULL
-		    AND NOT EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.status IN ('running', 'waiting_approval'))
-		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c LEFT JOIN ext_flow_node_run n ON n.run_id = c.id
-		      WHERE c.parent_run_id = r.id
-		        AND (c.status IN ('running', 'waiting_approval') OR n.status IN ('running', 'waiting_approval')))
+		    AND NOT EXISTS (
+		      WITH RECURSIVE below AS (
+		        SELECT id, status FROM ext_flow_run WHERE parent_run_id = r.id
+		        UNION ALL
+		        SELECT c.id, c.status FROM ext_flow_run c JOIN below ON c.parent_run_id = below.id)
+		      SELECT 1 FROM below WHERE status IN ('running', 'waiting_approval')
+		      UNION ALL
+		      SELECT 1 FROM ext_flow_node_run n
+		      WHERE (n.run_id = r.id OR n.run_id IN (SELECT id FROM below)) AND n.status IN ('running', 'waiting_approval'))
 		  RETURNING r.id),
+		tree AS (
+		  SELECT id FROM run
+		  UNION ALL
+		  SELECT c.id FROM tree
+		  JOIN ext_flow_run c ON c.parent_run_id = tree.id
+		  JOIN ext_flow_node_run s ON s.id = c.parent_step_id
+		  WHERE c.status IN ('failed', 'cancelled') AND s.status IN ('failed', 'cancelled')),
 		reopened AS (
-		  UPDATE ext_flow_node_run n SET status = 'running', error = '', completed_at = NULL
-		  FROM run WHERE n.run_id = run.id AND n.status IN ('failed', 'cancelled')
-		    AND EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id)
-		  RETURNING n.id),
+		  UPDATE ext_flow_node_run n SET status = 'running', error = '', attempt = 0, completed_at = NULL
+		  FROM tree WHERE n.run_id = tree.id AND n.status IN ('failed', 'cancelled')
+		    AND EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id)),
 		node AS (
-		  DELETE FROM ext_flow_node_run n USING run WHERE n.run_id = run.id AND n.status IN ('failed', 'cancelled')
+		  DELETE FROM ext_flow_node_run n USING tree WHERE n.run_id = tree.id AND n.status IN ('failed', 'cancelled')
 		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id)),
-		items AS (
+		children AS (
 		  UPDATE ext_flow_run c SET status = 'running', error = '', completed_at = NULL
-		  FROM reopened WHERE c.parent_step_id = reopened.id AND c.status IN ('failed', 'cancelled')
-		  RETURNING c.id),
-		item_steps AS (
-		  DELETE FROM ext_flow_node_run n USING items WHERE n.run_id = items.id AND n.status IN ('failed', 'cancelled'))
+		  FROM tree WHERE c.id = tree.id AND c.parent_run_id IS NOT NULL)
 		SELECT count(*) FROM run`, ws, id).Scan(&updated)
 	switch {
 	case err != nil:

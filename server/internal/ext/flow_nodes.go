@@ -17,6 +17,8 @@ import (
 
 const (
 	handleDefault  = "default"
+	handleError    = "error"
+	maxRetries     = 3
 	maxSwitchCases = 10
 	maxWait        = 30 * 24 * time.Hour
 )
@@ -47,6 +49,34 @@ func branchHandles(n FlowNode) []string {
 	return nil
 }
 
+// canFail are the nodes whose work can fail for reasons outside the flow. They
+// may be retried and may have an "error" output.
+func canFail(n FlowNode) bool {
+	switch n.Type {
+	case NodeAgent, NodeCode, NodeHTTP, NodeSubflow:
+		return true
+	}
+	return false
+}
+
+func retryLimit(n FlowNode) (int, error) {
+	value := strings.TrimSpace(n.Retries)
+	if value == "" || !canFail(n) {
+		return 0, nil
+	}
+	retries, err := strconv.Atoi(value)
+	if err != nil || retries < 0 || retries > maxRetries {
+		return 0, fmt.Errorf("o nó %q pode ter de 0 a %d novas tentativas", n.ID, maxRetries)
+	}
+	return retries, nil
+}
+
+// catches reports whether a failure of the node is sent down its error output
+// instead of failing the run.
+func (g FlowGraph) catches(id string) bool {
+	return slices.ContainsFunc(g.Edges, func(e FlowEdge) bool { return e.Source == id && e.Handle == handleError })
+}
+
 // checkNodeConfig validates the settings of the nodes that have their own, for
 // publishing and for test runs alike.
 func checkNodeConfig(n FlowNode) error {
@@ -62,6 +92,8 @@ func checkNodeConfig(n FlowNode) error {
 		return err
 	case NodeHTTP:
 		return checkHTTPConfig(n)
+	case NodeSubflow:
+		return checkSubflowConfig(n)
 	}
 	return nil
 }

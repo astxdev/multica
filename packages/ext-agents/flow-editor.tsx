@@ -68,6 +68,7 @@ const TYPE_LABELS: Record<string, string> = {
   set: "Montar dados",
   wait: "Esperar",
   http: "Requisição HTTP",
+  subflow: "Chamar outro fluxo",
   comment_children: "Comentar nas sub-issues",
   publish_social: "Publicar no Facebook/Instagram",
   output: "Saída",
@@ -84,6 +85,9 @@ const STATUS_RING: Record<string, string> = {
   skipped: "opacity-50",
   cancelled: "opacity-50",
 };
+
+/** Nodes that may be retried and have an error output. Mirrors canFail() in flow_nodes.go. */
+const CAN_FAIL = new Set(["agent", "code", "http", "subflow"]);
 
 /** Status of each node in the run being watched; empty when none is selected. */
 const RunStatusContext = createContext<Record<string, string>>({});
@@ -141,6 +145,12 @@ function StepNodeView({ data, selected }: NodeProps<StepNode>) {
           <Handle type="source" id="item" position={Position.Right} style={{ top: "30%" }} />
           <Handle type="source" id="done" position={Position.Right} style={{ top: "70%" }} />
           <p className="mt-1 text-right text-caption text-muted-foreground">item ↗ · depois ↘</p>
+        </>
+      ) : CAN_FAIL.has(type) ? (
+        <>
+          <Handle type="source" position={Position.Right} style={{ top: "35%" }} />
+          <Handle type="source" id="error" position={Position.Right} style={{ top: "75%" }} className="!bg-destructive" />
+          <p className="mt-1 text-right text-caption text-muted-foreground">erro ↘</p>
         </>
       ) : (
         type !== "output" && <Handle type="source" position={Position.Right} />
@@ -209,6 +219,8 @@ function NodePanel(props: {
   agents: FlowAgent[];
   connections: SocialConnection[];
   credentials: FlowCredential[];
+  /** Published flows that can be called, this one excluded. */
+  callable: { id: string; name: string }[];
   graph: FlowGraph;
   variables: FlowVariable[];
   onRename: (to: string) => boolean;
@@ -467,6 +479,47 @@ function NodePanel(props: {
           </p>
         </>
       )}
+      {step.type === "subflow" && (
+        <>
+          <label className={FIELD}>
+            <span className={LABEL}>Fluxo (usa a versão publicada)</span>
+            <NativeSelect size="sm" value={step.field ?? ""} onChange={(e) => onChange({ field: e.target.value })}>
+              <NativeSelectOption value="">Escolha um fluxo publicado</NativeSelectOption>
+              {props.callable.map((f) => (
+                <NativeSelectOption key={f.id} value={f.id}>{f.name}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <VariableField
+            label="Entrada (JSON)"
+            mode="template"
+            value={step.prompt ?? ""}
+            onChange={(prompt) => onChange({ prompt })}
+            variables={props.variables}
+            problems={referenceProblems(step.prompt ?? "", "template", props.graph, step.id)}
+            hint={'Vazio repassa a entrada deste fluxo. Ex.: {"nome": "{{entrada.nome}}"}'}
+          />
+          <p className="text-caption text-muted-foreground">
+            O fluxo espera o outro terminar e usa o resultado dele. São no máximo 3 níveis de fluxos dentro de fluxos.
+          </p>
+        </>
+      )}
+      {CAN_FAIL.has(step.type) && (
+        <>
+          <label className={FIELD}>
+            <span className={LABEL}>Novas tentativas se falhar</span>
+            <NativeSelect size="sm" value={step.retries ?? ""} onChange={(e) => onChange({ retries: e.target.value })}>
+              <NativeSelectOption value="">nenhuma</NativeSelectOption>
+              {["1", "2", "3"].map((n) => (
+                <NativeSelectOption key={n} value={n}>{n}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <p className="text-caption text-muted-foreground">
+            Cada nova tentativa repete a ação (um agente cria outra issue; uma requisição é enviada de novo). Ligue a saída “erro” para o fluxo continuar quando todas falharem, lendo {`{{nos.${step.id}.saida.erro}}`}.
+          </p>
+        </>
+      )}
       {step.type !== "trigger" && (
         <Button size="sm" variant="outline" onClick={props.onDelete}>Remover nó</Button>
       )}
@@ -602,6 +655,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   const warnings = useMemo(() => contractWarnings(graph, agents), [graph, agents]);
   const connections = useQuery({ queryKey: extKeys.socialConnections(wsId), queryFn: socialApi.connections });
   const credentials = useQuery({ queryKey: extKeys.flowCredentials(wsId), queryFn: credentialsApi.list });
+  const flows = useQuery({ queryKey: extKeys.flows(wsId), queryFn: flowsApi.list });
   const selected = nodes.find((n) => n.selected);
 
   const onConnect: OnConnect = useCallback((c) => setEdges((all) => addEdge(c, all)), [setEdges]);
@@ -735,7 +789,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "http", "comment_children", "publish_social", "output"] as const).map((type) => (
+          {(["agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "http", "subflow", "comment_children", "publish_social", "output"] as const).map((type) => (
             <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
           ))}
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
@@ -784,6 +838,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               agents={agents}
               connections={connections.data ?? []}
               credentials={credentials.data ?? []}
+              callable={(flows.data ?? []).filter((f) => f.id !== flow.id && f.service !== null)}
               graph={graph}
               variables={availableVariables(graph, selected.id, agents, samples)}
               onRename={(to) => renameNode(selected.id, to)}

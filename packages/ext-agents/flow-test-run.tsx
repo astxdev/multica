@@ -86,9 +86,13 @@ export function ApprovalButtons(props: { run: FlowRunDetail; busy: boolean; onDe
   if (run.status !== "running" && run.status !== "waiting_approval") return null;
   const pending = run.nodes.flatMap((n) => [
     ...(n.status === "waiting_approval" ? [{ runId: run.id, nodeId: n.node_id, label: n.node_id }] : []),
-    ...n.iterations.flatMap((item) =>
-      item.waiting.map((nodeId) => ({ runId: item.id, nodeId, label: `${nodeId} (item ${item.index})` })),
-    ),
+    ...n.iterations.flatMap((item) => {
+      const where = item.trigger === "subflow" ? "fluxo chamado" : `item ${item.index}`;
+      return [
+        ...item.waiting.map((nodeId) => ({ runId: item.id, nodeId, label: `${nodeId} (${where})` })),
+        ...item.nested.map((w) => ({ runId: w.run_id, nodeId: w.node_id, label: `${w.node_id} (${where})` })),
+      ];
+    }),
   ]);
   return pending.map(({ runId, nodeId, label }) => (
     <span key={`${runId}:${nodeId}`} className="flex items-center gap-2">

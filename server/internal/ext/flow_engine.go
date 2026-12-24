@@ -218,7 +218,8 @@ type flowRun struct {
 	// graph is what this run executes; full also holds the loop bodies.
 	graph, full    FlowGraph
 	stepMode, test bool
-	item           int // 1-based position in a loop; 0 for a top-level run
+	item           int // 1-based position in a loop; 0 otherwise
+	depth          int // runs above this one
 	input          []byte
 }
 
@@ -230,6 +231,8 @@ type stepRecord struct {
 	IssueID pgtype.UUID
 	Output  []byte
 	Input   []byte
+	Error   string
+	Attempt int
 }
 
 // stepResult is what one look at a running step found. The zero value means it
@@ -238,6 +241,7 @@ type stepResult struct {
 	done    bool
 	output  any
 	failure string // pt-BR, shown to the user
+	final   bool   // the failure must not be retried on its own
 	start   string // prompt of an agent step whose issue has to be created
 	send    *httpCall
 }
@@ -264,21 +268,21 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	var graphRaw []byte
 	err = tx.QueryRow(ctx, `
 		SELECT r.workspace_id, r.created_by, r.input, COALESCE(r.graph, v.graph), f.name, r.step_mode,
-		  -- An item of a loop is a test only if the run it belongs to is one.
-		  CASE WHEN r.parent_run_id IS NULL THEN r.graph IS NOT NULL
-		    ELSE EXISTS (SELECT 1 FROM ext_flow_run p WHERE p.id = r.parent_run_id AND p.graph IS NOT NULL) END,
-		  COALESCE(r.loop_index, 0)
+		  CASE WHEN r.trigger = 'loop' THEN r.loop_index ELSE 0 END
 		FROM ext_flow_run r
 		LEFT JOIN ext_flow_version v ON v.id = r.version_id
 		JOIN ext_flow f ON f.id = r.flow_id
 		WHERE r.id = $1 AND r.status IN ('running', 'waiting_approval')
 		  AND NOT EXISTS (SELECT 1 FROM ext_flow_run p WHERE p.id = r.parent_run_id AND p.status IN ('failed', 'cancelled'))
-		FOR UPDATE OF r SKIP LOCKED`, runID).Scan(&run.ws, &run.createdBy, &run.input, &graphRaw, &run.name, &run.stepMode, &run.test, &run.item)
+		FOR UPDATE OF r SKIP LOCKED`, runID).Scan(&run.ws, &run.createdBy, &run.input, &graphRaw, &run.name, &run.stepMode, &run.item)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // finished, paused, or being advanced elsewhere
 	}
 	if err != nil {
 		return fmt.Errorf("lock run: %w", err)
+	}
+	if err := tx.QueryRow(ctx, lineageSQL, runID).Scan(&run.depth, &run.test); err != nil {
+		return fmt.Errorf("read lineage: %w", err)
 	}
 	if err := json.Unmarshal(graphRaw, &run.full); err != nil {
 		return fmt.Errorf("decode graph: %w", err)
@@ -311,6 +315,26 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 	apply := func(node FlowNode, step stepRecord, res stepResult) error {
 		switch {
 		case res.failure != "":
+			if retries, _ := retryLimit(node); !res.final && step.Attempt < retries {
+				// A new id, so the next attempt creates its own issue and
+				// child run and a late answer of this one is ignored.
+				_, err := tx.Exec(ctx, `
+					UPDATE ext_flow_node_run SET id = gen_random_uuid(), attempt = attempt + 1, error = $2,
+					  issue_id = NULL, input = NULL, output = NULL, started_at = clock_timestamp()
+					WHERE id = $1`, step.ID, res.failure)
+				return err
+			}
+			if run.graph.catches(node.ID) {
+				raw, err := json.Marshal(map[string]any{"erro": res.failure})
+				if err != nil {
+					return err
+				}
+				caught := withStatus(step, stepCompleted)
+				caught.Output, caught.Error = raw, res.failure
+				steps[node.ID] = caught
+				_, err = tx.Exec(ctx, `UPDATE ext_flow_node_run SET status = 'completed', output = $2, error = $3, completed_at = now() WHERE id = $1`, step.ID, raw, res.failure)
+				return err
+			}
 			steps[node.ID] = withStatus(step, stepFailed)
 			if failure == "" {
 				failedNode, failure = node.ID, res.failure
@@ -325,7 +349,8 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 			done := withStatus(step, stepCompleted)
 			done.Output = raw
 			steps[node.ID] = done
-			_, err = tx.Exec(ctx, `UPDATE ext_flow_node_run SET status = 'completed', output = $2, completed_at = now() WHERE id = $1`, step.ID, raw)
+			done.Error = ""
+			_, err = tx.Exec(ctx, `UPDATE ext_flow_node_run SET status = 'completed', output = $2, error = '', completed_at = now() WHERE id = $1`, step.ID, raw)
 			return err
 		case res.start != "":
 			agentID, err := util.ParseUUID(node.AgentID)
@@ -424,7 +449,7 @@ func (e *FlowEngine) Advance(ctx context.Context, runID pgtype.UUID) error {
 }
 
 func loadSteps(ctx context.Context, tx pgx.Tx, runID pgtype.UUID) (map[string]stepRecord, error) {
-	rows, err := tx.Query(ctx, `SELECT id, node_id, status, issue_id, output, input FROM ext_flow_node_run WHERE run_id = $1`, runID)
+	rows, err := tx.Query(ctx, `SELECT id, node_id, status, issue_id, output, input, error, attempt FROM ext_flow_node_run WHERE run_id = $1`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("load steps: %w", err)
 	}
@@ -461,6 +486,10 @@ func (g FlowGraph) progress(steps map[string]stepRecord) (status, branch map[str
 	for id, s := range steps {
 		status[id] = s.Status
 		n, ok := g.node(id)
+		if ok && s.Status == stepCompleted && s.Error != "" {
+			branch[id] = handleError
+			continue
+		}
 		if !ok || s.Status != stepCompleted || branchHandles(n) == nil {
 			continue
 		}
@@ -558,9 +587,12 @@ func (e *FlowEngine) settleRun(ctx context.Context, tx pgx.Tx, run flowRun, step
 // itemOutput is the result of one loop iteration: what the nodes that end the
 // body answered. One is the result itself; several are keyed by node.
 func (r flowRun) itemOutput(steps map[string]stepRecord) ([]byte, error) {
+	// A node ends the item when the way it went has nothing after it.
 	continues := map[string]bool{}
 	for _, e := range r.graph.Edges {
-		continues[e.Source] = true
+		if (e.Handle == handleError) == (steps[e.Source].Error != "") {
+			continues[e.Source] = true
+		}
 	}
 	outputs := map[string]json.RawMessage{}
 	var only json.RawMessage
@@ -614,6 +646,9 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 			return failed(err.Error()), nil
 		}
 		return finished(out), nil
+
+	case NodeSubflow:
+		return e.runSubflow(ctx, tx, run, node, step, scope)
 
 	case NodeHTTP:
 		return e.runHTTP(ctx, tx, run, node, step, scope)
