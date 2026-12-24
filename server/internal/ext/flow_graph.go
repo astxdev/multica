@@ -26,6 +26,9 @@ const (
 	// list, Operator "parallel" runs the items together (otherwise one at a
 	// time) and Value is the maximum number of items.
 	NodeLoop = "loop"
+	// NodeCode runs the JavaScript in Prompt, which receives entrada, nos and,
+	// inside a loop, item and indice; what it returns is the output.
+	NodeCode = "code"
 	// NodeCommentChildren waits for every sub-issue of an earlier agent step to
 	// finish, then comments on each one mentioning an agent. Config: Field is the
 	// id of the agent node whose issue holds the sub-issues, AgentID the agent
@@ -155,6 +158,10 @@ func (g FlowGraph) Validate() error {
 		case NodeOutput:
 			outputs++
 		case NodeApproval, NodeJoin:
+		case NodeCode:
+			if strings.TrimSpace(n.Prompt) == "" {
+				return fmt.Errorf("escreva o código do nó %q", n.ID)
+			}
 		case NodeLoop:
 			if err := checkLoopConfig(n); err != nil {
 				return err
@@ -291,8 +298,10 @@ func (g FlowGraph) checkReferences() error {
 	inBody := g.bodies()
 	for _, n := range g.Nodes {
 		var paths []string
-		for _, m := range placeholderPattern.FindAllStringSubmatch(n.Prompt, -1) {
-			paths = append(paths, m[1])
+		if n.Type != NodeCode {
+			for _, m := range placeholderPattern.FindAllStringSubmatch(n.Prompt, -1) {
+				paths = append(paths, m[1])
+			}
 		}
 		if n.Type == NodeCondition && n.Operator != "exists" {
 			paths = append(paths, strings.TrimSpace(n.Field))

@@ -572,6 +572,13 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 		}
 		return finished(out), nil
 
+	case NodeCode:
+		out, err := runJavaScript(ctx, node.Prompt, scope)
+		if err != nil {
+			return failed(err.Error()), nil
+		}
+		return finished(out), nil
+
 	case NodeLoop:
 		return e.runLoop(ctx, tx, run, node, step, scope)
 

@@ -55,6 +55,10 @@ func (g FlowGraph) validateForTest() error {
 		}
 		switch n.Type {
 		case NodeTrigger, NodeApproval, NodeOutput, NodeJoin:
+		case NodeCode:
+			if strings.TrimSpace(n.Prompt) == "" {
+				return fmt.Errorf("escreva o código do nó %q", n.ID)
+			}
 		case NodeLoop:
 			if err := checkLoopConfig(n); err != nil {
 				return err

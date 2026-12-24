@@ -146,6 +146,14 @@ export function toNodeId(value: string): string {
     .slice(0, 64);
 }
 
+/** Rewrites nos.<from> and nos["<from>"] in JavaScript. Ids only hold [a-z0-9_-]. */
+function renameInCode(code: string, from: string, to: string): string {
+  const dotted = /^[a-z_][a-z0-9_]*$/.test(to) ? `nos.${to}` : `nos["${to}"]`;
+  return code
+    .replace(new RegExp(`\\bnos\\.${from}(?![a-z0-9_-])`, "g"), dotted)
+    .replace(new RegExp(`\\bnos\\[(["'])${from}\\1\\]`, "g"), `nos[$1${to}$1]`);
+}
+
 /**
  * Applies a node rename to one node: its own id and every reference it holds
  * to the renamed node ({{nos.<id>...}} in the prompt, nos.<id>... in a condition
@@ -169,10 +177,12 @@ export function renameInNode(node: FlowNode, from: string, to: string, joins: Re
   return {
     ...node,
     id: node.id === from ? to : node.id,
-    prompt: node.prompt?.replace(
-      /\{\{(\s*)([^{}\s]+)(\s*)\}\}/g,
-      (_match, before: string, ref: string, after: string) => `{{${before}${path(ref)}${after}}}`,
-    ),
+    prompt: node.type === "code"
+      ? node.prompt && renameInCode(node.prompt, from, to)
+      : node.prompt?.replace(
+          /\{\{(\s*)([^{}\s]+)(\s*)\}\}/g,
+          (_match, before: string, ref: string, after: string) => `{{${before}${path(ref)}${after}}}`,
+        ),
     // These two keep the bare id of the agent step they read from in `field`.
     field:
       node.field === undefined
