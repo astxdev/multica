@@ -18,6 +18,9 @@ const (
 	NodeCondition = "condition"
 	NodeApproval  = "approval"
 	NodeOutput    = "output"
+	// NodeJoin waits for every branch that reaches it and exposes their outputs
+	// by node id (RF-31).
+	NodeJoin = "join"
 	// NodeCommentChildren waits for every sub-issue of an earlier agent step to
 	// finish, then comments on each one mentioning an agent. Config: Field is the
 	// id of the agent node whose issue holds the sub-issues, AgentID the agent
@@ -146,7 +149,7 @@ func (g FlowGraph) Validate() error {
 			triggers++
 		case NodeOutput:
 			outputs++
-		case NodeApproval:
+		case NodeApproval, NodeJoin:
 		case NodeAgent:
 			if n.AgentID == "" {
 				return fmt.Errorf("escolha o agente do nó %q", n.ID)
@@ -176,12 +179,12 @@ func (g FlowGraph) Validate() error {
 	if outputs == 0 {
 		return errors.New("o fluxo precisa de pelo menos um nó de saída")
 	}
+	if err := g.checkEdges(seen); err != nil {
+		return err
+	}
 	out := map[string]map[string]bool{}
 	for _, e := range g.Edges {
-		src, ok := g.node(e.Source)
-		if !ok || !seen[e.Target] {
-			return errors.New("há uma conexão apontando para um nó que não existe")
-		}
+		src, _ := g.node(e.Source)
 		if src.Type == NodeCondition {
 			if e.Handle != "true" && e.Handle != "false" {
 				return fmt.Errorf("as saídas da condição %q precisam ser verdadeiro ou falso", e.Source)
@@ -192,31 +195,52 @@ func (g FlowGraph) Validate() error {
 		if out[e.Source] == nil {
 			out[e.Source] = map[string]bool{}
 		}
-		if out[e.Source][e.Handle] {
-			return fmt.Errorf("o nó %q tem duas conexões na mesma saída; ramos paralelos ainda não são suportados", e.Source)
-		}
 		out[e.Source][e.Handle] = true
 	}
 	for _, n := range g.Nodes {
-		want := 1
-		switch n.Type {
-		case NodeOutput:
-			want = 0
-		case NodeCondition:
-			want = 2
-		}
-		if len(out[n.ID]) != want {
-			switch want {
-			case 0:
+		switch {
+		case n.Type == NodeOutput:
+			if len(out[n.ID]) != 0 {
 				return fmt.Errorf("o nó de saída %q não pode ter conexões saindo dele", n.ID)
-			case 2:
-				return fmt.Errorf("conecte as duas saídas da condição %q", n.ID)
-			default:
-				return fmt.Errorf("conecte o nó %q ao próximo passo", n.ID)
 			}
+		case n.Type == NodeCondition:
+			if len(out[n.ID]) != 2 {
+				return fmt.Errorf("conecte as duas saídas da condição %q", n.ID)
+			}
+		case len(out[n.ID]) == 0:
+			return fmt.Errorf("conecte o nó %q ao próximo passo", n.ID)
 		}
 	}
-	// Depth-first search for cycles; 1 = on the stack, 2 = done.
+	if err := g.checkCycle(); err != nil {
+		return err
+	}
+	reachable := g.reachable()
+	for _, n := range g.Nodes {
+		if !reachable[n.ID] {
+			return fmt.Errorf("o nó %q não é alcançado a partir do gatilho", n.ID)
+		}
+	}
+	return g.checkReferences()
+}
+
+// checkEdges rejects edges to missing nodes and the same connection twice.
+func (g FlowGraph) checkEdges(nodes map[string]bool) error {
+	seen := map[FlowEdge]bool{}
+	for _, e := range g.Edges {
+		if !nodes[e.Source] || !nodes[e.Target] {
+			return errors.New("há uma conexão apontando para um nó que não existe")
+		}
+		if seen[e] {
+			return fmt.Errorf("há uma conexão repetida entre %q e %q", e.Source, e.Target)
+		}
+		seen[e] = true
+	}
+	return nil
+}
+
+// checkCycle rejects a cycle reachable from the trigger.
+func (g FlowGraph) checkCycle() error {
+	// Depth-first; 1 = on the stack, 2 = done.
 	state := map[string]int{}
 	var visit func(id string) bool
 	visit = func(id string) bool {
@@ -235,9 +259,35 @@ func (g FlowGraph) Validate() error {
 	if !visit(g.trigger()) {
 		return errors.New("o fluxo tem um ciclo")
 	}
+	return nil
+}
+
+// checkReferences requires every node a step reads from to come before it: with
+// parallel branches, a sibling may not have run yet.
+func (g FlowGraph) checkReferences() error {
 	for _, n := range g.Nodes {
-		if state[n.ID] == 0 {
-			return fmt.Errorf("o nó %q não é alcançado a partir do gatilho", n.ID)
+		var paths []string
+		for _, m := range placeholderPattern.FindAllStringSubmatch(n.Prompt, -1) {
+			paths = append(paths, m[1])
+		}
+		if n.Type == NodeCondition && n.Operator != "exists" {
+			paths = append(paths, strings.TrimSpace(n.Field))
+		}
+		if n.Type == NodeCommentChildren || n.Type == NodePublishSocial {
+			paths = append(paths, "nos."+strings.TrimSpace(n.Field))
+		}
+		before := g.ancestors(n.ID)
+		for _, path := range paths {
+			parts := strings.Split(path, ".")
+			if parts[0] != "nos" || len(parts) < 2 {
+				continue
+			}
+			if _, ok := g.node(parts[1]); !ok {
+				return fmt.Errorf("o nó %q usa %q, que não existe", n.ID, parts[1])
+			}
+			if !before[parts[1]] {
+				return fmt.Errorf("o nó %q usa %q, que não vem antes dele no fluxo", n.ID, parts[1])
+			}
 		}
 	}
 	return nil

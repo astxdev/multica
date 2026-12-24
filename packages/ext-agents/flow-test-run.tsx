@@ -68,14 +68,40 @@ export function StartTestDialog(props: {
   );
 }
 
+/** Nodes running, waiting or about to run; older servers only report one. */
+export function activeNodes(run: FlowRunDetail): string[] {
+  if (run.active_nodes.length > 0) return run.active_nodes;
+  return run.current_node ? [run.current_node] : [];
+}
+
+/** One pair of buttons per pending approval, named when there is more than one. */
+export function ApprovalButtons(props: {
+  run: FlowRunDetail;
+  busy: boolean;
+  onDecide: (approve: boolean, nodeId: string) => void;
+}) {
+  const { run, busy } = props;
+  if (run.status !== "running" && run.status !== "waiting_approval") return null;
+  const pending = run.nodes.filter((n) => n.status === "waiting_approval").map((n) => n.node_id);
+  return pending.map((nodeId) => (
+    <span key={nodeId} className="flex items-center gap-2">
+      <Button size="sm" disabled={busy} onClick={() => props.onDecide(true, nodeId)}>
+        {pending.length > 1 ? `Aprovar ${nodeId}` : "Aprovar"}
+      </Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => props.onDecide(false, nodeId)}>Negar</Button>
+    </span>
+  ));
+}
+
 function statusLine(run: FlowRunDetail): string {
+  const active = activeNodes(run).join(", ");
   switch (run.status) {
     case "running":
-      return `Rodando ${run.current_node}…`;
+      return `Rodando ${active}…`;
     case "paused":
-      return `Pausado antes de ${run.current_node}`;
+      return `Pausado antes de ${active}`;
     case "waiting_approval":
-      return `${run.current_node} está aguardando a sua aprovação`;
+      return `${active} aguardando a sua aprovação`;
     case "completed":
       return "Teste concluído";
     case "failed":
@@ -92,7 +118,7 @@ export function TestBar(props: {
   run: FlowRunDetail;
   busy: boolean;
   onStep: (untilEnd: boolean) => void;
-  onDecide: (approve: boolean) => void;
+  onDecide: (approve: boolean, nodeId: string) => void;
   onCancel: () => void;
   onClose: () => void;
 }) {
@@ -105,16 +131,13 @@ export function TestBar(props: {
       </p>
       {run.status === "paused" && (
         <>
-          <Button size="sm" disabled={busy} onClick={() => props.onStep(false)}>▶ Rodar próximo nó</Button>
+          <Button size="sm" disabled={busy} onClick={() => props.onStep(false)}>
+            {activeNodes(run).length > 1 ? "▶ Rodar próximos nós" : "▶ Rodar próximo nó"}
+          </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => props.onStep(true)}>▶▶ Rodar até o fim</Button>
         </>
       )}
-      {run.status === "waiting_approval" && (
-        <>
-          <Button size="sm" disabled={busy} onClick={() => props.onDecide(true)}>Aprovar</Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => props.onDecide(false)}>Negar</Button>
-        </>
-      )}
+      <ApprovalButtons run={run} busy={busy} onDecide={props.onDecide} />
       {active && <Button size="sm" variant="outline" disabled={busy} onClick={props.onCancel}>Cancelar teste</Button>}
       <Button size="sm" variant="ghost" onClick={props.onClose}>Fechar</Button>
     </div>

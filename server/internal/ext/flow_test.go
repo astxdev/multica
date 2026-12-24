@@ -41,7 +41,7 @@ func TestFlowGraphValidate(t *testing.T) {
 		"sem agente":          func(g *FlowGraph) { g.Nodes[1].AgentID = "" },
 		"condição incompleta": func(g *FlowGraph) { g.Edges = append(g.Edges[:3], g.Edges[4:]...) },
 		"ciclo":               func(g *FlowGraph) { g.Edges[4].Target = "resumo" },
-		"paralelo":            func(g *FlowGraph) { g.Edges = append(g.Edges, FlowEdge{Source: "inicio", Target: "fim"}) },
+		"conexão repetida":    func(g *FlowGraph) { g.Edges = append(g.Edges, g.Edges[0]) },
 		"nó solto":            func(g *FlowGraph) { g.Nodes = append(g.Nodes, FlowNode{ID: "solto", Type: NodeOutput}) },
 		"id inválido":         func(g *FlowGraph) { g.Nodes[4].ID = "Fim!" },
 	}

@@ -78,26 +78,41 @@ function ancestorsOf(graph: FlowGraph, nodeId: string): Set<string> {
   return found;
 }
 
-/** Whether nodeId can be reached from the trigger without going through `avoid`. */
-function reachableWithout(graph: FlowGraph, nodeId: string, avoid: string): boolean {
-  const start = graph.nodes.find((n) => n.type === "trigger")?.id;
-  if (start === undefined || start === avoid) return false;
-  const seen = new Set([start]);
-  const pending = [start];
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (id === nodeId) return true;
+/** Above this, every branch combination is not worth enumerating. */
+const MAX_CONDITIONS = 12;
+
+/** Nodes that run when each condition takes the given handle. Mirrors frontier() in flow_state.go. */
+function executedNodes(graph: FlowGraph, branches: Map<string, string>): Set<string> {
+  const executed = new Set(graph.nodes.filter((n) => n.type === "trigger").map((n) => n.id));
+  for (let changed = true; changed; ) {
+    changed = false;
     for (const edge of graph.edges) {
-      if (edge.source !== id || edge.target === avoid || seen.has(edge.target)) continue;
-      seen.add(edge.target);
-      pending.push(edge.target);
+      if (!executed.has(edge.source) || executed.has(edge.target)) continue;
+      const taken = branches.get(edge.source);
+      if (taken !== undefined && taken !== edge.handle) continue;
+      executed.add(edge.target);
+      changed = true;
     }
   }
-  return false;
+  return executed;
+}
+
+/**
+ * Every way the conditions of the graph can go. A node that runs in one of them
+ * without another may find that other one's output missing.
+ */
+function branchOutcomes(graph: FlowGraph): Set<string>[] {
+  const conditions = graph.nodes.filter((n) => n.type === "condition").slice(0, MAX_CONDITIONS);
+  return Array.from({ length: 2 ** conditions.length }, (_, mask) =>
+    executedNodes(graph, new Map(conditions.map((c, i) => [c.id, mask & (1 << i) ? "true" : "false"]))),
+  );
 }
 
 /** Fields a node is known to produce even if it has never run. */
-function declaredFields(node: FlowNode, agents: FlowAgent[]): string[] {
+function declaredFields(node: FlowNode, agents: FlowAgent[], graph: FlowGraph): string[] {
   switch (node.type) {
+    case "join":
+      return graph.edges.filter((e) => e.target === node.id).map((e) => e.source);
     case "condition":
       return ["resultado"];
     case "approval":
@@ -156,13 +171,14 @@ export function availableVariables(
   const before = graph.nodes
     .filter((n) => ancestors.has(n.id) && n.type !== "trigger")
     .sort((a, b) => a.position.x - b.position.x);
+  const outcomes = branchOutcomes(graph);
   for (const node of before) {
     const seen = samples.outputs[node.id] ?? [];
     const fields = sampledPaths(seen);
     if (fields.size === 0) {
-      for (const field of declaredFields(node, agents)) fields.set(field, "");
+      for (const field of declaredFields(node, agents, graph)) fields.set(field, "");
     }
-    const maybe = reachableWithout(graph, nodeId, node.id);
+    const maybe = outcomes.some((ran) => ran.has(nodeId) && !ran.has(node.id));
     for (const [path, value] of fields) {
       variables.push({ path: `nos.${node.id}.saida.${path}`, group: node.id, label: path, preview: value, maybe });
     }

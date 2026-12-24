@@ -39,42 +39,19 @@ func (g FlowGraph) validateForTest() error {
 	if triggers != 1 {
 		return errors.New("o fluxo precisa de exatamente um gatilho")
 	}
-	out := map[[2]string]bool{}
-	for _, e := range g.Edges {
-		if !seen[e.Source] || !seen[e.Target] {
-			return errors.New("há uma conexão apontando para um nó que não existe")
-		}
-		key := [2]string{e.Source, e.Handle}
-		if out[key] {
-			return fmt.Errorf("o nó %q tem duas conexões na mesma saída; ramos paralelos ainda não são suportados", e.Source)
-		}
-		out[key] = true
+	if err := g.checkEdges(seen); err != nil {
+		return err
 	}
-	// Depth-first from the trigger; 1 = on the stack, 2 = done.
-	state := map[string]int{}
-	var visit func(id string) bool
-	visit = func(id string) bool {
-		if state[id] != 0 {
-			return state[id] == 2
-		}
-		state[id] = 1
-		for _, e := range g.Edges {
-			if e.Source == id && !visit(e.Target) {
-				return false
-			}
-		}
-		state[id] = 2
-		return true
+	if err := g.checkCycle(); err != nil {
+		return err
 	}
-	if !visit(g.trigger()) {
-		return errors.New("o fluxo tem um ciclo")
-	}
+	reachable := g.reachable()
 	for _, n := range g.Nodes {
-		if state[n.ID] == 0 {
+		if !reachable[n.ID] {
 			continue
 		}
 		switch n.Type {
-		case NodeTrigger, NodeApproval, NodeOutput:
+		case NodeTrigger, NodeApproval, NodeOutput, NodeJoin:
 		case NodeAgent:
 			if n.AgentID == "" {
 				return fmt.Errorf("escolha o agente do nó %q", n.ID)
@@ -206,7 +183,7 @@ func (a *API) stepTestRun(w http.ResponseWriter, r *http.Request) {
 	}
 	tag, err := a.DB.Exec(r.Context(), `
 		UPDATE ext_flow_run SET status = 'running', graph = $3, step_mode = $4
-		WHERE workspace_id = $1 AND id = $2 AND graph IS NOT NULL AND status = 'paused' AND current_node = ANY($5)`,
+		WHERE workspace_id = $1 AND id = $2 AND graph IS NOT NULL AND status = 'paused' AND current_node = ANY($5) AND active_nodes <@ $5::text[]`,
 		ws, id, graph, !in.UntilEnd, ids)
 	switch {
 	case err != nil:
@@ -245,22 +222,26 @@ func (a *API) rerunTestNode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	after := []string{}
+	for node := range in.Graph.descendants(in.NodeID) {
+		after = append(after, node)
+	}
 	// One statement: resetting the run and dropping the stale results must not
-	// be observable separately by the engine.
+	// be observable separately by the engine. Sibling branches are kept.
 	var updated int
 	err := a.DB.QueryRow(r.Context(), `
 		WITH run AS (
 		  UPDATE ext_flow_run r
-		  SET status = 'running', step_mode = TRUE, graph = $3, current_node = $4, error = '', output = NULL, completed_at = NULL
+		  SET status = 'running', step_mode = TRUE, graph = $3, current_node = $4, active_nodes = ARRAY[$4::text],
+		    error = '', output = NULL, completed_at = NULL
 		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.graph IS NOT NULL
 		    AND r.status IN ('paused', 'completed', 'failed')
-		    AND EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.node_id = $4)
+		    AND EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.node_id = $4 AND n.status <> 'skipped')
+		    AND NOT EXISTS (SELECT 1 FROM ext_flow_node_run n WHERE n.run_id = r.id AND n.status IN ('running', 'waiting_approval'))
 		  RETURNING r.id),
 		stale AS (
-		  DELETE FROM ext_flow_node_run n USING run
-		  WHERE n.run_id = run.id
-		    AND n.started_at >= (SELECT started_at FROM ext_flow_node_run WHERE run_id = run.id AND node_id = $4))
-		SELECT count(*) FROM run`, ws, id, graph, in.NodeID).Scan(&updated)
+		  DELETE FROM ext_flow_node_run n USING run WHERE n.run_id = run.id AND n.node_id = ANY($5))
+		SELECT count(*) FROM run`, ws, id, graph, in.NodeID, after).Scan(&updated)
 	switch {
 	case err != nil:
 		respondError(w, http.StatusInternalServerError, "failed to rerun node")
