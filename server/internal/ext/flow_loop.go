@@ -243,6 +243,9 @@ func (e *FlowEngine) runLoop(ctx context.Context, tx pgx.Tx, run flowRun, node F
 	if create == 0 {
 		return stepResult{}, nil
 	}
+	if failure, err := roomForChildren(ctx, tx, run, create); err != nil || failure != "" {
+		return stepResult{failure: failure}, err
+	}
 	graph, err := json.Marshal(inner)
 	if err != nil {
 		return stepResult{}, err
@@ -270,8 +273,10 @@ func (e *FlowEngine) stopChildRuns(ctx context.Context) error {
 	_, err := e.Pool.Exec(ctx, `
 		UPDATE ext_flow_run c SET status = 'cancelled', active_nodes = '{}', completed_at = now()
 		FROM ext_flow_run p
-		WHERE c.parent_run_id = p.id AND p.status IN ('failed', 'cancelled')
-		  AND c.status IN ('running', 'waiting_approval')`)
+		WHERE c.parent_run_id = p.id AND c.status IN ('running', 'waiting_approval')
+		  AND (p.status IN ('failed', 'cancelled')
+		    -- Its step was discarded, by a retry or by deleting the caller.
+		    OR NOT EXISTS (SELECT 1 FROM ext_flow_node_run s WHERE s.id = c.parent_step_id))`)
 	if err != nil {
 		return fmt.Errorf("cancel loop items: %w", err)
 	}
@@ -280,7 +285,15 @@ func (e *FlowEngine) stopChildRuns(ctx context.Context) error {
 
 // loopIterations is the SQL that lists the items of a loop step.
 const loopIterations = `
-	SELECT jsonb_agg(jsonb_build_object('id', c.id, 'index', c.loop_index, 'status', c.status, 'error', c.error,
+	SELECT jsonb_agg(jsonb_build_object('id', c.id, 'index', c.loop_index, 'trigger', c.trigger, 'status', c.status, 'error', c.error,
 	  'waiting', COALESCE((SELECT jsonb_agg(w.node_id ORDER BY w.node_id) FROM ext_flow_node_run w
-	    WHERE w.run_id = c.id AND w.status = 'waiting_approval'), '[]')) ORDER BY c.loop_index)
+	    WHERE w.run_id = c.id AND w.status = 'waiting_approval'), '[]'),
+	  -- Approvals further down, in the runs that this one created.
+	  'nested', COALESCE((
+	    WITH RECURSIVE d AS (
+	      SELECT id FROM ext_flow_run WHERE parent_run_id = c.id
+	      UNION ALL
+	      SELECT x.id FROM ext_flow_run x JOIN d ON x.parent_run_id = d.id)
+	    SELECT jsonb_agg(jsonb_build_object('run_id', w.run_id, 'node_id', w.node_id))
+	    FROM ext_flow_node_run w JOIN d ON w.run_id = d.id WHERE w.status = 'waiting_approval'), '[]')) ORDER BY c.loop_index)
 	FROM ext_flow_run c WHERE c.parent_step_id = n.id`

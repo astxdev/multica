@@ -122,12 +122,27 @@ function executedNodes(graph: FlowGraph, branches: Map<string, string>): Set<str
     for (const edge of graph.edges) {
       if (!executed.has(edge.source) || executed.has(edge.target)) continue;
       const taken = branches.get(edge.source);
-      if (taken !== undefined && taken !== edge.handle) continue;
+      if (taken !== undefined && taken !== (edge.handle ?? "")) continue;
       executed.add(edge.target);
       changed = true;
     }
   }
   return executed;
+}
+
+/** Whether a failure of the node goes down its error output. */
+const catches = (graph: FlowGraph, id: string) => graph.edges.some((e) => e.source === id && e.handle === "error");
+
+/** Whether `target` is reached through the error output of `source`. */
+function onErrorPath(graph: FlowGraph, source: string, target: string): boolean {
+  const seen = new Set<string>();
+  const pending = graph.edges.filter((e) => e.source === source && e.handle === "error").map((e) => e.target);
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    pending.push(...graph.edges.filter((e) => e.source === id).map((e) => e.target));
+  }
+  return seen.has(target);
 }
 
 /**
@@ -139,6 +154,7 @@ function branchOutcomes(graph: FlowGraph): Set<string>[] {
   for (const node of graph.nodes) {
     const handles = node.type === "condition" ? ["true", "false"]
       : node.type === "switch" ? [...switchCases(node.value), "default"]
+      : catches(graph, node.id) ? ["", "error"]
       : [];
     if (handles.length === 0 || choices.length * handles.length > MAX_OUTCOMES) continue;
     choices = choices.flatMap((chosen) => handles.map((handle): [string, string][] => [...chosen, [node.id, handle]]));
@@ -239,9 +255,12 @@ export function availableVariables(
     .sort((a, b) => a.position.x - b.position.x);
   const outcomes = branchOutcomes(graph);
   for (const node of before) {
-    const seen = samples.outputs[node.id] ?? [];
+    const failed = onErrorPath(graph, node.id, nodeId);
+    // On the error path the node's output is only what went wrong.
+    const seen = failed ? [] : (samples.outputs[node.id] ?? []);
     const fields = sampledPaths(seen);
-    if (fields.size === 0) {
+    if (failed) fields.set("erro", "");
+    else if (fields.size === 0) {
       for (const field of declaredFields(node, agents, graph)) fields.set(field, "");
     }
     const maybe = outcomes.some((ran) => ran.has(nodeId) && !ran.has(node.id));

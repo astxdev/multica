@@ -101,5 +101,12 @@ func (g FlowGraph) frontier(status, branch map[string]string) (ready, skipped []
 // takes reports whether a completed source sends the run through the edge.
 func (g FlowGraph) takes(e FlowEdge, branch map[string]string) bool {
 	src, ok := g.node(e.Source)
-	return ok && (branchHandles(src) == nil || branch[e.Source] == e.Handle)
+	if !ok {
+		return false
+	}
+	// A node with an error output goes one way or the other; branch says which.
+	if branchHandles(src) == nil && !g.catches(e.Source) {
+		return true
+	}
+	return branch[e.Source] == e.Handle
 }

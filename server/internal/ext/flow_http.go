@@ -229,7 +229,8 @@ func (e *FlowEngine) runHTTP(ctx context.Context, tx pgx.Tx, run flowRun, node F
 			return stepResult{}, fmt.Errorf("decode http request: %w", err)
 		}
 		if e.now().Sub(sent.At) > httpStaleAfter {
-			return failed("não foi possível confirmar se a requisição foi feita: confira no destino antes de tentar de novo"), nil
+			// Never retried on its own: it may have reached the destination.
+			return stepResult{failure: "não foi possível confirmar se a requisição foi feita: confira no destino antes de tentar de novo", final: true}, nil
 		}
 		return stepResult{}, nil // being sent
 	}

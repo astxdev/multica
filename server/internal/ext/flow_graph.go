@@ -42,6 +42,9 @@ const (
 	// NodeHTTP calls an address: Operator is the method, Value the URL, Headers
 	// one "Name: value" per line, Prompt the body and Field the credential id.
 	NodeHTTP = "http"
+	// NodeSubflow runs the published flow whose id is Field, with the JSON in
+	// Prompt (or this run's input) as its input.
+	NodeSubflow = "subflow"
 	// NodeCommentChildren waits for every sub-issue of an earlier agent step to
 	// finish, then comments on each one mentioning an agent. Config: Field is the
 	// id of the agent node whose issue holds the sub-issues, AgentID the agent
@@ -69,6 +72,8 @@ type FlowNode struct {
 	Operator string `json:"operator,omitempty"`
 	Value    string `json:"value,omitempty"`
 	Headers  string `json:"headers,omitempty"`
+	// Retries is how many more times a failing node is tried.
+	Retries string `json:"retries,omitempty"`
 }
 
 // FlowEdge connects two nodes. Handle is "true" or "false" on edges leaving a
@@ -176,7 +181,7 @@ func (g FlowGraph) Validate() error {
 			if strings.TrimSpace(n.Prompt) == "" {
 				return fmt.Errorf("escreva o código do nó %q", n.ID)
 			}
-		case NodeLoop, NodeSwitch, NodeSet, NodeWait, NodeHTTP:
+		case NodeLoop, NodeSwitch, NodeSet, NodeWait, NodeHTTP, NodeSubflow:
 			if err := checkNodeConfig(n); err != nil {
 				return err
 			}
@@ -203,6 +208,11 @@ func (g FlowGraph) Validate() error {
 			return fmt.Errorf("tipo de nó desconhecido: %q", n.Type)
 		}
 	}
+	for _, n := range g.Nodes {
+		if _, err := retryLimit(n); err != nil {
+			return err
+		}
+	}
 	if triggers != 1 {
 		return errors.New("o fluxo precisa de exatamente um gatilho")
 	}
@@ -215,6 +225,13 @@ func (g FlowGraph) Validate() error {
 	out := map[string]map[string]bool{}
 	for _, e := range g.Edges {
 		src, _ := g.node(e.Source)
+		if e.Handle == handleError {
+			// Kept apart: it does not count as the node's way forward.
+			if !canFail(src) {
+				return fmt.Errorf("o nó %q não tem saída de erro", e.Source)
+			}
+			continue
+		}
 		if src.Type == NodeCondition {
 			if e.Handle != "true" && e.Handle != "false" {
 				return fmt.Errorf("as saídas da condição %q precisam ser verdadeiro ou falso", e.Source)
