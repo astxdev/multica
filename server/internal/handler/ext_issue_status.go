@@ -23,6 +23,11 @@ func (h *Handler) ApplyClientDecision(ctx context.Context, workspace, issue pgty
 	return h.setExtIssueStatus(ctx, workspace, issue, status, "client_approval")
 }
 
+// SendIssueToClientReview puts a post in the status that waits for the client.
+func (h *Handler) SendIssueToClientReview(ctx context.Context, workspace, issue pgtype.UUID) error {
+	return h.setExtIssueStatus(ctx, workspace, issue, "in_review", "flow")
+}
+
 // MarkIssuePublished records that the issue's posts are live.
 func (h *Handler) MarkIssuePublished(ctx context.Context, workspace, issue pgtype.UUID) error {
 	return h.setExtIssueStatus(ctx, workspace, issue, "published", "social_publisher")

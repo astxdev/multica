@@ -10,7 +10,7 @@ import { NODE_KINDS, nodeKind } from "./flow-catalog";
 
 describe("flow catalog", () => {
   it("covers the node types of flow_graph.go, once each", () => {
-    const server = ["trigger", "agent", "condition", "approval", "output", "comment_children", "publish_social",
+    const server = ["trigger", "agent", "condition", "approval", "output", "comment_children", "publish_social", "send_approval",
       "join", "loop", "code", "switch", "set", "wait", "http", "subflow"];
     expect(NODE_KINDS.map((k) => k.type).sort()).toEqual([...server].sort());
   });

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // maxBatchPosts keeps the client's page and one request bounded.
@@ -39,12 +40,12 @@ type ApprovalCandidate struct {
 
 // postReadiness returns the content of a post, or why it cannot be sent, in
 // pt-BR. err is only for failures of the database.
-func (a *API) postReadiness(ctx context.Context, ws, issue pgtype.UUID, description string) (content postContent, reason string, err error) {
+func postReadiness(ctx context.Context, q db.DBTX, ws, issue pgtype.UUID, description string) (content postContent, reason string, err error) {
 	block, perr := ParsePostBlock(description)
 	if perr != nil {
 		return content, perr.Error(), nil
 	}
-	content, err = buildContent(ctx, a.DB, ws, issue, block)
+	content, err = buildContent(ctx, q, ws, issue, block)
 	if err != nil {
 		return content, "", err
 	}
@@ -91,7 +92,7 @@ func (a *API) listApprovalCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []ApprovalCandidate{}
 	for _, p := range posts {
-		_, reason, err := a.postReadiness(ctx, ws, p.ID, p.Description)
+		_, reason, err := postReadiness(ctx, a.DB, ws, p.ID, p.Description)
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "failed to read posts")
 			return
@@ -139,16 +140,9 @@ func (a *API) createApprovalBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var issues []pgtype.UUID
-	var hashes, tokenHashes []string
+	var posts []linkPost
 	var project pgtype.UUID
 	seen := map[pgtype.UUID]bool{}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		respondError(w, http.StatusInternalServerError, "failed to create the link")
-		return
-	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
 	for _, id := range in.IssueIDs {
 		issue, err := util.ParseUUID(id)
 		if err != nil {
@@ -181,7 +175,7 @@ func (a *API) createApprovalBatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		project = own
-		content, reason, err := a.postReadiness(ctx, ws, issue, description)
+		content, reason, err := postReadiness(ctx, a.DB, ws, issue, description)
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "failed to read the post")
 			return
@@ -190,13 +184,10 @@ func (a *API) createApprovalBatch(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnprocessableEntity, fmt.Sprintf("%q: %s", title, reason))
 			return
 		}
-		issues = append(issues, issue)
-		hashes = append(hashes, content.hash())
-		// token_hash is unique per row; the link is found by batch_hash.
-		tokenHashes = append(tokenHashes, tokenHash(token+":"+strconv.Itoa(len(issues))))
+		posts = append(posts, linkPost{issue: issue, hash: content.hash()})
 	}
 
-	name, phone, reason, err := a.approvalContact(ctx, ws, project, pgtype.UUID{})
+	name, phone, reason, err := approvalContact(ctx, a.DB, ws, project, pgtype.UUID{})
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to load contacts")
 		return
@@ -206,40 +197,75 @@ func (a *API) createApprovalBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// One statement, so there is never a moment with two live links or none. The
-	// microsecond steps keep the posts on the page in the order chosen.
-	_, err = a.DB.Exec(ctx, `
-		WITH voided AS (
-			UPDATE ext_client_approval SET status = 'cancelled'
-			WHERE workspace_id = $1 AND issue_id = ANY($2) AND status = 'pending'
-		)
-		INSERT INTO ext_client_approval (workspace_id, issue_id, project_id, contact_name, contact_phone, token_hash, batch_hash, content_hash, expires_at, created_by, created_at)
-		SELECT $1, p.issue, $3, $4, $5, p.token, $6, p.content, $7, $8, now() + p.n * interval '1 microsecond'
-		FROM unnest($2::uuid[], $9::text[], $10::text[]) WITH ORDINALITY AS p(issue, content, token, n)`,
-		ws, issues, project, name, phone, tokenHash(token), time.Now().Add(clientApprovalTTL), user, hashes, tokenHashes)
+	token, err := insertBatchLink(ctx, a.DB, batchLink{ws: ws, project: project, user: user, name: name, phone: phone, posts: posts})
 	if err != nil {
 		slog.Error("client approval: batch failed", "error", err)
 		respondError(w, http.StatusInternalServerError, "failed to save the link")
 		return
 	}
-	out := ApprovalBatch{Path: "/api/ext-approval/" + token, Count: len(issues), ContactName: name, ContactPhone: phone}
+	out := ApprovalBatch{Path: "/api/ext-approval/" + token, Count: len(posts), ContactName: name, ContactPhone: phone}
 	if in.Send {
-		a.sendApprovalBatch(ctx, &out, tokenHash(token))
+		deliverBatch(ctx, a.DB, a.Hermes, &out, tokenHash(token))
 	}
 	respond(w, http.StatusCreated, out)
 }
 
-// sendApprovalBatch delivers the link and records the outcome on every row.
-func (a *API) sendApprovalBatch(ctx context.Context, b *ApprovalBatch, batch string) {
+// linkPost is one post of a link and the content the client will see.
+type linkPost struct {
+	issue pgtype.UUID
+	hash  string
+}
+
+// batchLink is a new link to be stored.
+type batchLink struct {
+	ws, project, user pgtype.UUID
+	name, phone       string
+	// sendError marks the rows before the message leaves, when it matters that
+	// an interrupted send is not mistaken for a delivered one.
+	sendError string
+	posts     []linkPost
+}
+
+// insertBatchLink stores one link for the posts, voiding the ones they were
+// still waiting on, and returns its token.
+func insertBatchLink(ctx context.Context, q db.DBTX, l batchLink) (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	issues := make([]pgtype.UUID, len(l.posts))
+	hashes := make([]string, len(l.posts))
+	tokens := make([]string, len(l.posts))
+	for i, p := range l.posts {
+		// token_hash is unique per row; the link is found by batch_hash.
+		issues[i], hashes[i], tokens[i] = p.issue, p.hash, tokenHash(token+":"+strconv.Itoa(i+1))
+	}
+	// One statement, so there is never a moment with two live links or none. The
+	// microsecond steps keep the posts on the page in the order chosen.
+	_, err := q.Exec(ctx, `
+		WITH voided AS (
+			UPDATE ext_client_approval SET status = 'cancelled'
+			WHERE workspace_id = $1 AND issue_id = ANY($2) AND status = 'pending'
+		)
+		INSERT INTO ext_client_approval (workspace_id, issue_id, project_id, contact_name, contact_phone, token_hash, batch_hash, content_hash, expires_at, created_by, created_at, send_error)
+		SELECT $1, p.issue, $3, $4, $5, p.token, $6, p.content, $7, $8, now() + p.n * interval '1 microsecond', $11
+		FROM unnest($2::uuid[], $9::text[], $10::text[]) WITH ORDINALITY AS p(issue, content, token, n)`,
+		l.ws, issues, l.project, l.name, l.phone, tokenHash(token), time.Now().Add(clientApprovalTTL), l.user, hashes, tokens, l.sendError)
+	return token, err
+}
+
+// deliverBatch sends the link and records the outcome on every row.
+func deliverBatch(ctx context.Context, q db.DBTX, hermes *Hermes, b *ApprovalBatch, batch string) {
 	ctx = context.WithoutCancel(ctx)
-	err := a.Hermes.Send(ctx, "batch-"+batch[:32], b.ContactPhone, batchMessage(b.ContactName, b.Count, a.Hermes.PublicURL+b.Path))
+	err := hermes.Send(ctx, "batch-"+batch[:32], b.ContactPhone, batchMessage(b.ContactName, b.Count, hermes.PublicURL+b.Path))
 	if err != nil {
 		b.SendError = err.Error()
 	} else {
 		now := time.Now()
 		b.SentAt = &now
 	}
-	if _, err := a.DB.Exec(ctx, `UPDATE ext_client_approval SET sent_at = $2, send_error = $3 WHERE batch_hash = $1`, batch, b.SentAt, b.SendError); err != nil {
+	if _, err := q.Exec(ctx, `UPDATE ext_client_approval SET sent_at = $2, send_error = $3 WHERE batch_hash = $1`, batch, b.SentAt, b.SendError); err != nil {
 		slog.Error("client approval: could not record the send", "error", err)
 	}
 }

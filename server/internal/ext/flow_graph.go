@@ -56,6 +56,10 @@ const (
 	// itself (caption, time, platforms) is read from the ```json block in each
 	// sub-issue's description, and its images from the sub-issue's attachments.
 	NodePublishSocial = "publish_social"
+	// NodeSendApproval sends the client one approval link for the posts of an
+	// earlier agent step. Config: Field is the id of that agent node and Value
+	// the minutes to wait for other posts of the same project (default 30).
+	NodeSendApproval = "send_approval"
 )
 
 // FlowNode is one step of a flow. Which config fields apply depends on Type.
@@ -198,6 +202,10 @@ func (g FlowGraph) Validate() error {
 			}
 		case NodeCommentChildren:
 			if err := g.checkCommentChildren(n); err != nil {
+				return err
+			}
+		case NodeSendApproval:
+			if err := g.checkSendApproval(n); err != nil {
 				return err
 			}
 		case NodePublishSocial:
@@ -349,7 +357,7 @@ func (g FlowGraph) checkReferences() error {
 		if n.Type == NodeCondition && n.Operator != "exists" {
 			paths = append(paths, strings.TrimSpace(n.Field))
 		}
-		if n.Type == NodeCommentChildren || n.Type == NodePublishSocial {
+		if n.Type == NodeCommentChildren || n.Type == NodePublishSocial || n.Type == NodeSendApproval {
 			source := strings.TrimSpace(n.Field)
 			// These read the step's issue, which lives in the run of the item.
 			if loop := inBody[n.ID]; loop != "" && inBody[source] != loop {

@@ -15,7 +15,7 @@ import {
   GitMerge,
   Globe,
   MessageSquare,
-  Repeat,
+  Repeat, Send,
   Share2,
   Split,
   UserCheck,
@@ -43,6 +43,7 @@ export const NODE_KINDS: readonly NodeKind[] = [
   { type: "code", label: "Código (JavaScript)", icon: Code, group: "data", hint: "Transforma dados com código" },
   { type: "http", label: "Requisição HTTP", icon: Globe, group: "external", hint: "Chama a API de outro sistema" },
   { type: "subflow", label: "Chamar outro fluxo", icon: Workflow, group: "external", hint: "Reaproveita um fluxo publicado" },
+  { type: "send_approval", label: "Enviar para o cliente", icon: Send, group: "external", hint: "Um link de aprovação no WhatsApp" },
   { type: "publish_social", label: "Publicar no Facebook/Instagram", icon: Share2, group: "external", hint: "Agenda os posts aprovados" },
   { type: "output", label: "Saída", icon: CircleStop, group: "end", hint: "O resultado do fluxo" },
 ];

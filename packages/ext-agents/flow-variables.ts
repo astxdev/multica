@@ -191,6 +191,8 @@ function declaredFields(node: FlowNode, agents: FlowAgent[], graph: FlowGraph): 
       return ["aprovado"];
     case "comment_children":
       return ["comentadas", "issues"];
+    case "send_approval":
+      return ["enviados", "ja_enviados", "links", "contato", "simulado"];
     case "publish_social":
       return ["enfileirados", "posts", "conexao", "simulado"];
     case "agent": {

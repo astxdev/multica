@@ -56,6 +56,11 @@ type FlowEngine struct {
 	// RequireClientApproval holds publish_social until the client approved every post.
 	RequireClientApproval bool
 	Pool                  *pgxpool.Pool
+	// Hermes delivers the links of send_approval; nil when sending is off.
+	Hermes *Hermes
+	// SendToReview moves a post to the external review status. Injected by the
+	// router, so it behaves like a change made by a person.
+	SendToReview func(ctx context.Context, workspace, issue pgtype.UUID) error
 	// CreateIssue creates an issue assigned to the agent, which enqueues its
 	// task. Injected by the router: this package cannot import the service layer.
 	CreateIssue func(ctx context.Context, in AgentIssue) (pgtype.UUID, error)
@@ -691,6 +696,9 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 
 	case NodePublishSocial:
 		return e.publishSocial(ctx, tx, run, node)
+
+	case NodeSendApproval:
+		return e.sendApproval(ctx, tx, run, node, step)
 
 	case NodeAgent:
 		agentID, err := util.ParseUUID(node.AgentID)
