@@ -13,6 +13,8 @@ export type IssueStatus =
   | "in_review_internal"
   | "in_review"
   | "done"
+  // Fork: the post is live on the social networks. Terminal, like done.
+  | "published"
   | "blocked"
   | "cancelled";
 

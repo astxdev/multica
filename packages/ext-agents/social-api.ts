@@ -17,6 +17,8 @@ const connectionSchema = z.object({
   ig_user_id: z.string().default(""),
   has_instagram: z.boolean().default(false),
   created_at: z.string().default(""),
+  // Empty: the connection serves any project.
+  project_id: z.string().default(""),
 });
 
 const postSchema = z.object({
@@ -67,11 +69,11 @@ export const socialApi = {
   connections: async () => parseConnections(await api.extRequest("/social/connections")),
   posts: async () => parsePosts(await api.extRequest("/social/posts")),
   /** The token is sent once and never read back. */
-  createConnection: async (input: { name: string; token: string; page_id?: string }): Promise<void> => {
+  createConnection: async (input: { name: string; token: string; page_id?: string; project_id?: string }): Promise<void> => {
     await api.extRequest("/social/connections", { method: "POST", body: input });
   },
   /** An empty token only renames the connection. */
-  updateConnection: async (id: string, input: { name: string; token?: string }): Promise<void> => {
+  updateConnection: async (id: string, input: { name: string; token?: string; project_id?: string }): Promise<void> => {
     await api.extRequest(`/social/connections/${id}`, { method: "PUT", body: input });
   },
   testConnection: async (id: string): Promise<void> => {

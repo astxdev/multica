@@ -260,7 +260,7 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 
 	if ev.State == "merged" || ev.State == "closed" {
 		for _, issue := range reevalIssues {
-			if issue.Status == "done" || issue.Status == "cancelled" {
+			if issue.Status == "done" || issue.Status == "published" || issue.Status == "cancelled" {
 				continue
 			}
 			counts, err := h.Queries.GetIssueCombinedPullRequestCloseAggregate(ctx, issue.ID)

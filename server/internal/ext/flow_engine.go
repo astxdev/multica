@@ -730,7 +730,7 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 // keep the node waiting.
 func subIssueFinished(status string) bool {
 	switch status {
-	case "done", "cancelled", "in_review_internal", "in_review":
+	case "done", "published", "cancelled", "in_review_internal", "in_review":
 		return true
 	}
 	return false

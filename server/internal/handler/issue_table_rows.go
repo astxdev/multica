@@ -139,7 +139,7 @@ func (h *Handler) issueTableOrderBy(w http.ResponseWriter, r *http.Request, work
 		resolved.castType = "date"
 		resolved.nullsLast = true
 	case "status":
-		resolved.expression = "CASE i.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'in_review_internal' THEN 3 WHEN 'in_review' THEN 4 WHEN 'done' THEN 5 WHEN 'blocked' THEN 6 WHEN 'cancelled' THEN 7 ELSE 8 END"
+		resolved.expression = "CASE i.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'in_review_internal' THEN 3 WHEN 'in_review' THEN 4 WHEN 'done' THEN 5 WHEN 'published' THEN 6 WHEN 'blocked' THEN 7 WHEN 'cancelled' THEN 8 ELSE 9 END"
 		resolved.castType = "integer"
 	case "priority":
 		resolved.expression = "CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END"

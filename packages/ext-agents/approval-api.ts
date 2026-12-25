@@ -73,7 +73,22 @@ export function whatsappUrl(phone: string, name: string, url: string): string {
 export function deliveryLabel(link: ClientApproval): string {
   if (link.send_error) return `Falha no envio: ${link.send_error}`;
   if (!link.sent_at) return "";
-  return link.reminded_at ? "Enviado no WhatsApp e lembrado uma vez" : "Enviado no WhatsApp";
+  // "Sent" means Hermes took it: WhatsApp does not tell us whether it arrived.
+  const sent = `Enviado ao número +${link.contact_phone}`;
+  return link.reminded_at ? `${sent}, com um lembrete` : sent;
+}
+
+/**
+ * Advice for a message that may not arrive: many Brazilian accounts are
+ * registered without the ninth digit.
+ *
+ * @param link - The newest link of the issue
+ * @returns pt-BR hint, empty when it does not apply
+ */
+export function ninthDigitHint(link: ClientApproval): string {
+  const brazilianWithNine = /^55\d{2}9\d{8}$/.test(link.contact_phone);
+  if (!link.sent_at || link.status !== "pending" || !brazilianWithNine) return "";
+  return "Se o cliente não receber, tire o 9 do número no contato do projeto e reenvie.";
 }
 
 export const approvalApi = {

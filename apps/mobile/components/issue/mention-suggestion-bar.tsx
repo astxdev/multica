@@ -352,6 +352,7 @@ export function MentionSuggestionBar({
           // issue
           const closed =
             item.issue.status === "done" ||
+            item.issue.status === "published" ||
             item.issue.status === "cancelled";
           return (
             <Pressable

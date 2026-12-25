@@ -2693,6 +2693,7 @@ func TestValidIssueStatuses(t *testing.T) {
 		"in_review_internal": true,
 		"in_review":          true,
 		"done":               true,
+		"published":          true,
 		"blocked":            true,
 		"cancelled":          true,
 	}

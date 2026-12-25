@@ -20,6 +20,7 @@ export const BOARD_STATUSES: IssueStatus[] = [
   "in_review_internal",
   "in_review",
   "done",
+  "published",
   "blocked",
 ];
 
@@ -30,6 +31,7 @@ export const STATUS_LABEL: Record<IssueStatus, string> = {
   in_review_internal: "In Review - Internal",
   in_review: "In Review - External",
   done: "Done",
+  published: "Published",
   blocked: "Blocked",
   cancelled: "Cancelled",
 };

@@ -84,11 +84,12 @@ func startSocialPublisher(pool *pgxpool.Pool, flags *featureflag.Service, media 
 		return
 	}
 	publisher := &ext.SocialPublisher{
-		Pool:      pool,
-		Meta:      ext.NewMeta(),
-		Secrets:   box,
-		MediaURL:  media.SocialMediaURL,
-		MediaData: media.SocialMediaData,
+		Pool:        pool,
+		Meta:        ext.NewMeta(),
+		Secrets:     box,
+		MediaURL:    media.SocialMediaURL,
+		MediaData:   media.SocialMediaData,
+		OnPublished: media.MarkIssuePublished,
 	}
 	go publisher.Run(context.Background())
 }
@@ -171,7 +172,8 @@ func commentAndMention(ctx context.Context, pool *pgxpool.Pool, tasks *service.T
 // commentClientDecision writes the client's answer on the post issue. It does
 // not wake any agent: the client's text is information for the team, never an
 // instruction.
-func commentClientDecision(pool *pgxpool.Pool, bus *events.Bus) func(context.Context, ext.ClientDecision) error {
+// Then it moves the issue: done when approved, blocked when changes are asked.
+func commentClientDecision(pool *pgxpool.Pool, bus *events.Bus, apply func(context.Context, pgtype.UUID, pgtype.UUID, bool) error) func(context.Context, ext.ClientDecision) error {
 	return func(ctx context.Context, d ext.ClientDecision) error {
 		content := "✅ Cliente aprovou o post (" + d.ContactName + ")."
 		if !d.Approved {
@@ -212,6 +214,6 @@ func commentClientDecision(pool *pgxpool.Pool, bus *events.Bus) func(context.Con
 				"issue_status": issue.Status,
 			},
 		})
-		return nil
+		return apply(ctx, d.WorkspaceID, d.IssueID, d.Approved)
 	}
 }

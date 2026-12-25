@@ -13,6 +13,7 @@
     "in_review_internal": "内部审核中",
     "in_review": "外部审核中",
     "done": "已完成",
+    "published": "已发布",
     "blocked": "已阻塞",
     "cancelled": "已取消"
   },

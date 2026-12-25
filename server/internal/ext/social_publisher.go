@@ -44,6 +44,8 @@ type SocialPublisher struct {
 	// MediaData reads an attachment's bytes; it is the Facebook fallback when
 	// there is no public URL. Injected because storage lives outside this package.
 	MediaData func(ctx context.Context, attachmentID string) (data []byte, filename string, err error)
+	// OnPublished is told once when every post of an issue is live.
+	OnPublished func(ctx context.Context, workspace, issue pgtype.UUID) error
 }
 
 // Run ticks the publisher until ctx is cancelled.
@@ -103,7 +105,7 @@ func (p *SocialPublisher) Tick(ctx context.Context) error {
 	for _, d := range due {
 		p.send(ctx, d)
 	}
-	return nil
+	return p.markPublished(ctx)
 }
 
 // send publishes one post and records the outcome.
