@@ -2,33 +2,33 @@
  * @file flow-editor.tsx
  * @description Full-screen visual editor for one flow (RF-24, RF-27, RF-30).
  *
- * Responsibility: canvas, per-node side panel, publishing, triggers and runs.
+ * Responsibility: canvas layout, node forms, publishing, triggers and runs.
  * Copy is pt-BR (RNF-08).
  * Layer: web (fork package)
  */
 "use client";
 
 import "@xyflow/react/dist/style.css";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type CSSProperties, type DragEvent } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   Background,
   Controls,
-  Handle,
-  Position,
+  MarkerType,
   ReactFlow,
+  ReactFlowProvider,
   addEdge,
   useEdgesState,
   useNodesState,
-  useUpdateNodeInternals,
+  useReactFlow,
   type Edge,
-  type Node,
-  type NodeProps,
   type OnConnect,
 } from "@xyflow/react";
+import { PanelRightClose, PanelRightOpen, Play, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { NativeSelect, NativeSelectOption } from "@multica/ui/components/ui/native-select";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
@@ -36,7 +36,6 @@ import {
   flowsApi,
   remapCaseEdges,
   renameInNode,
-  switchCases,
   toNodeId,
   type FlowAgent,
   type FlowDetail,
@@ -52,127 +51,29 @@ import { availableVariables, referenceProblems, type FlowSamples, type FlowVaria
 import { VariableField } from "./variable-field";
 import { IterationList, STATUS_LABELS } from "./flow-iterations";
 import { FlowNotifications } from "./flow-notifications";
-import { ApprovalButtons, NodeTestDetails, NodeTestResult, StartTestDialog, TestBar, activeNodes } from "./flow-test-run";
-
-type StepData = { step: FlowNode };
-type StepNode = Node<StepData, "step">;
-
-const TYPE_LABELS: Record<string, string> = {
-  trigger: "Gatilho",
-  agent: "Agente",
-  condition: "Condição",
-  approval: "Aprovação humana",
-  join: "Junção",
-  loop: "Para cada item",
-  code: "Código (JavaScript)",
-  switch: "Escolha (switch)",
-  set: "Montar dados",
-  wait: "Esperar",
-  http: "Requisição HTTP",
-  subflow: "Chamar outro fluxo",
-  comment_children: "Comentar nas sub-issues",
-  publish_social: "Publicar no Facebook/Instagram",
-  output: "Saída",
-};
+import { ApprovalButtons, NodeTestDetails, StartTestDialog, TestBar } from "./flow-test-run";
+import { DRAG_TYPE, GROUP_TONE, nodeKind } from "./flow-catalog";
+import { CAN_FAIL, RunStatusContext, StepNodeView, TestRunContext, type StepNode, type TestControls } from "./flow-node";
+import { FlowPalette } from "./flow-palette";
 
 const SOCIAL_NODE_HELP =
   'Depois da aprovação, cada sub-issue não cancelada do passo vira um post. A descrição de cada uma precisa ter um bloco ```json com "legenda" e "publicar_em" (ex.: 2026-12-22T09:00:00-03:00); as imagens são as anexadas à issue. "plataformas" é opcional (["facebook", "instagram"]). No teste passo a passo nada é publicado.';
 
-const STATUS_RING: Record<string, string> = {
-  running: "ring-2 ring-primary animate-pulse",
-  waiting_approval: "ring-2 ring-warning",
-  completed: "ring-2 ring-success",
-  failed: "ring-2 ring-destructive",
-  skipped: "opacity-50",
-  cancelled: "opacity-50",
-};
-
-/** Nodes that may be retried and have an error output. Mirrors canFail() in flow_nodes.go. */
-const CAN_FAIL = new Set(["agent", "code", "http", "subflow"]);
-
-/** Status of each node in the run being watched; empty when none is selected. */
-const RunStatusContext = createContext<Record<string, string>>({});
-
-/** Set only while the run being watched is a step-by-step test. */
-type TestControls = {
-  run: FlowRunDetail;
-  busy: boolean;
-  step: () => void;
-  rerun: (nodeId: string) => void;
-};
-const TestRunContext = createContext<TestControls | null>(null);
-
-/** One labelled output per case, plus the one taken when none matches. */
-function SwitchOutputs(props: { id: string; cases: string | undefined }) {
-  const handles = [...switchCases(props.cases), "default"];
-  const key = handles.join("\n");
-  // React Flow only finds handles added after mounting when told to.
-  const update = useUpdateNodeInternals();
-  useEffect(() => update(props.id), [key, props.id, update]);
-  return (
-    <div className="mt-1 space-y-1">
-      {handles.map((handle) => (
-        <div key={handle} className="relative text-right text-caption text-muted-foreground">
-          {handle === "default" ? "nenhum dos casos" : handle}
-          <Handle type="source" id={handle} position={Position.Right} style={{ right: -12 }} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function StepNodeView({ data, selected }: NodeProps<StepNode>) {
-  const status = useContext(RunStatusContext)[data.step.id];
-  const test = useContext(TestRunContext);
-  const { type, id } = data.step;
-  return (
-    <div
-      className={`min-w-44 ${test ? "w-64" : ""} rounded-xl border bg-background px-3 py-2 ${selected ? "border-primary" : "border-surface-border"} ${status ? (STATUS_RING[status] ?? "") : ""}`}
-    >
-      {type !== "trigger" && <Handle type="target" position={Position.Left} />}
-      <p className="text-caption text-muted-foreground">{TYPE_LABELS[type] ?? type}</p>
-      <p className="text-body font-medium">{id}</p>
-      {status && <p className="text-caption text-muted-foreground">{STATUS_LABELS[status] ?? status}</p>}
-      {type === "condition" ? (
-        <>
-          <Handle type="source" id="true" position={Position.Right} style={{ top: "30%" }} />
-          <Handle type="source" id="false" position={Position.Right} style={{ top: "70%" }} />
-          <p className="mt-1 text-right text-caption text-muted-foreground">sim ↗ · não ↘</p>
-        </>
-      ) : type === "switch" ? (
-        <SwitchOutputs id={id} cases={data.step.value} />
-      ) : type === "loop" ? (
-        <>
-          <Handle type="source" id="item" position={Position.Right} style={{ top: "30%" }} />
-          <Handle type="source" id="done" position={Position.Right} style={{ top: "70%" }} />
-          <p className="mt-1 text-right text-caption text-muted-foreground">item ↗ · depois ↘</p>
-        </>
-      ) : CAN_FAIL.has(type) ? (
-        <>
-          <Handle type="source" position={Position.Right} style={{ top: "35%" }} />
-          <Handle type="source" id="error" position={Position.Right} style={{ top: "75%" }} className="!bg-destructive" />
-          <p className="mt-1 text-right text-caption text-muted-foreground">erro ↘</p>
-        </>
-      ) : (
-        type !== "output" && <Handle type="source" position={Position.Right} />
-      )}
-      {test && (
-        <NodeTestResult
-          record={test.run.nodes.find((n) => n.node_id === id)}
-          isTrigger={type === "trigger"}
-          isNext={test.run.status === "paused" && activeNodes(test.run).includes(id)}
-          canRerun={["paused", "completed", "failed"].includes(test.run.status)
-            && test.run.nodes.some((n) => n.node_id === id && n.status !== "skipped")}
-          busy={test.busy}
-          onStep={test.step}
-          onRerun={() => test.rerun(id)}
-        />
-      )}
-    </div>
-  );
-}
-
 const nodeTypes = { step: StepNodeView };
+
+const EDGE_OPTIONS = { type: "smoothstep", markerEnd: { type: MarkerType.ArrowClosed } };
+
+/** Keeps a small flow from being blown up when framed. */
+const FIT_VIEW = { maxZoom: 1, padding: 0.2 };
+
+/** Points React Flow's own colors at the app theme, so dark mode matches. */
+const CANVAS_THEME: CSSProperties & Record<`--${string}`, string> = {
+  "--xy-background-color": "var(--background)",
+  "--xy-controls-button-background-color": "var(--popover)",
+  "--xy-controls-button-background-color-hover": "var(--muted)",
+  "--xy-controls-button-color": "var(--foreground)",
+  "--xy-controls-button-border-color": "var(--border)",
+};
 
 const toNodes = (graph: FlowGraph): StepNode[] =>
   graph.nodes.map((step) => ({ id: step.id, type: "step", position: step.position, data: { step } }));
@@ -236,9 +137,6 @@ function NodePanel(props: {
     : "Resultado do fluxo";
   return (
     <div className="space-y-4">
-      <div>
-        <p className={LABEL}>{TYPE_LABELS[step.type] ?? step.type}</p>
-      </div>
       <NodeNameField id={step.id} onRename={props.onRename} />
       {step.type === "comment_children" && (
         <label className={FIELD}>
@@ -636,6 +534,23 @@ function TriggersPanel(props: {
   );
 }
 
+/** Icon, kind and close button above the form of the selected node. */
+function NodeHeader(props: { type: string; onClose: () => void }) {
+  const { icon: Icon, label, group, hint } = nodeKind(props.type);
+  return (
+    <div className="flex items-center gap-3">
+      <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${GROUP_TONE[group]}`}>
+        <Icon className="size-5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-body font-semibold">{label}</p>
+        <p className={LABEL}>{hint}</p>
+      </div>
+      <Button size="icon-sm" variant="ghost" aria-label="Fechar nó" onClick={props.onClose}><X /></Button>
+    </div>
+  );
+}
+
 function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }) {
   const { wsId, detail } = props;
   const { flow, agents } = detail;
@@ -661,11 +576,32 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
 
   const onConnect: OnConnect = useCallback((c) => setEdges((all) => addEdge(c, all)), [setEdges]);
 
-  const addNode = (type: string) => {
+  const { screenToFlowPosition } = useReactFlow();
+  const [paletteOpen, setPaletteOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [tab, setTab] = useState("triggers");
+  const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
+  const deselect = () => setNodes((all) => all.map((n) => (n.selected ? { ...n, selected: false } : n)));
+  // Without a point (a click on the palette) the node goes to the middle of
+  // what is on screen, stepping aside from nodes already there.
+  const addNode = (type: string, at?: { x: number; y: number }) => {
     let i = nodes.length;
     while (nodes.some((n) => n.id === `${type}_${i}`)) i += 1;
-    const step: FlowNode = { id: `${type}_${i}`, type, position: { x: 240 * nodes.length, y: 80 } };
-    setNodes((all) => [...all, { id: step.id, type: "step", position: step.position, data: { step } }]);
+    const box = canvas?.getBoundingClientRect();
+    const position = screenToFlowPosition(at ?? { x: (box?.x ?? 0) + (box?.width ?? 0) / 2, y: (box?.y ?? 0) + (box?.height ?? 0) / 2 });
+    while (!at && nodes.some((n) => Math.abs(n.position.x - position.x) < 120 && Math.abs(n.position.y - position.y) < 140)) {
+      position.x += 160;
+    }
+    const step: FlowNode = { id: `${type}_${i}`, type, position };
+    setNodes((all) => [...all.map((n) => ({ ...n, selected: false })), { id: step.id, type: "step", position, data: { step }, selected: true }]);
+    setPanelOpen(true);
+  };
+  const onDrop = (e: DragEvent) => {
+    const type = e.dataTransfer.getData(DRAG_TYPE);
+    if (!type) return;
+    e.preventDefault();
+    // The pointer holds the middle of the 112x130 node, not its corner.
+    addNode(type, { x: e.clientX - 56, y: e.clientY - 48 });
   };
   const patchNode = (id: string, patch: Partial<FlowNode>) => {
     const step = nodes.find((n) => n.id === id)?.data.step;
@@ -754,7 +690,8 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
     setRunId(await flowsApi.startTest(flow.id, input, graph));
     setConfirmTest(false);
     // Deselect, so the side panel shows the run instead of a node form.
-    setNodes((all) => all.map((n) => (n.selected ? { ...n, selected: false } : n)));
+    deselect();
+    setTab("runs");
   });
   const beginTest = () => {
     let input: unknown;
@@ -789,17 +726,18 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
         <Button size="sm" variant="outline" onClick={props.onClose}>Voltar</Button>
         <Input className="w-64" aria-label="Nome do fluxo" value={name} onChange={(e) => setName(e.target.value)} />
         <span className={LABEL}>{flow.service ? `Publicado: v${flow.service.version}` : "Nunca publicado"}</span>
-        <div className="ml-auto flex flex-wrap gap-2">
-          {(["agent", "condition", "approval", "join", "loop", "code", "switch", "set", "wait", "http", "subflow", "comment_children", "publish_social", "output"] as const).map((type) => (
-            <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}>+ {TYPE_LABELS[type]}</Button>
-          ))}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Rascunho salvo") })}>Salvar rascunho</Button>
-          <Button size="sm" variant="outline" onClick={() => setConfirmTest(true)}>▶ Testar passo a passo</Button>
+          <Button size="sm" variant="outline" onClick={() => setConfirmTest(true)}><Play />Testar passo a passo</Button>
           <Button size="sm" disabled={publish.isPending} onClick={() => publish.mutate(undefined, { onSuccess: () => toast.success("Fluxo publicado") })}>Publicar</Button>
+          <Button size="icon-sm" variant="ghost" aria-label={panelOpen ? "Fechar painel" : "Abrir painel"} aria-expanded={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
+            {panelOpen ? <PanelRightClose /> : <PanelRightOpen />}
+          </Button>
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <div className="relative min-w-0 flex-1">
+        <FlowPalette open={paletteOpen} onToggle={() => setPaletteOpen(!paletteOpen)} onAdd={addNode} />
+        <div ref={setCanvas} className="relative min-w-0 flex-1">
           {testRun && (
             <TestBar
               run={testRun}
@@ -810,6 +748,13 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               onClose={() => setRunId("")}
             />
           )}
+          {warnings.length > 0 && (
+            <div className="absolute right-3 bottom-3 z-10 max-h-32 max-w-sm space-y-1 overflow-y-auto rounded-lg border border-surface-border bg-popover p-2 shadow-md">
+              {warnings.map((w) => (
+                <p key={w} className="text-caption text-warning">{w}</p>
+              ))}
+            </div>
+          )}
           <TestRunContext.Provider value={testControls}>
           <RunStatusContext.Provider value={statuses}>
             <ReactFlow
@@ -819,41 +764,57 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
+              onNodeClick={() => setPanelOpen(true)}
+              onDrop={onDrop}
+              onDragOver={(e) => e.preventDefault()}
+              defaultEdgeOptions={EDGE_OPTIONS}
+              style={CANVAS_THEME}
               fitView
+              fitViewOptions={FIT_VIEW}
             >
               <Background />
-              <Controls />
+              <Controls fitViewOptions={FIT_VIEW} />
             </ReactFlow>
           </RunStatusContext.Provider>
           </TestRunContext.Provider>
         </div>
-        <aside className="w-80 space-y-6 overflow-y-auto border-l border-surface-border p-4">
-          {warnings.map((w) => (
-            <p key={w} className="text-caption text-warning">{w}</p>
-          ))}
-          {selected ? (
-            <>
-            <NodePanel
-              key={selected.id}
-              step={selected.data.step}
-              agents={agents}
-              connections={connections.data ?? []}
-              credentials={credentials.data ?? []}
-              callable={(flows.data ?? []).filter((f) => f.id !== flow.id && f.service !== null)}
-              graph={graph}
-              variables={availableVariables(graph, selected.id, agents, samples)}
-              onRename={(to) => renameNode(selected.id, to)}
-              onChange={(patch) => patchNode(selected.id, patch)}
-              onDelete={() => deleteNode(selected.id)}
-            />
-            {selectedRecord && <NodeTestDetails wsId={wsId} record={selectedRecord} />}
-            </>
-          ) : (
-            <>
+        {/* Hidden rather than unmounted, so half-filled forms survive closing it. */}
+        <aside aria-label="Painel do fluxo" className={`w-96 max-w-[40vw] shrink-0 overflow-y-auto border-l border-surface-border p-4 ${panelOpen ? "" : "hidden"}`}>
+          {selected && (
+            <div className="space-y-4">
+              <NodeHeader type={selected.data.step.type} onClose={deselect} />
+              <NodePanel
+                key={selected.id}
+                step={selected.data.step}
+                agents={agents}
+                connections={connections.data ?? []}
+                credentials={credentials.data ?? []}
+                callable={(flows.data ?? []).filter((f) => f.id !== flow.id && f.service !== null)}
+                graph={graph}
+                variables={availableVariables(graph, selected.id, agents, samples)}
+                onRename={(to) => renameNode(selected.id, to)}
+                onChange={(patch) => patchNode(selected.id, patch)}
+                onDelete={() => deleteNode(selected.id)}
+              />
+              {selectedRecord && <NodeTestDetails wsId={wsId} record={selectedRecord} />}
+            </div>
+          )}
+          <Tabs value={tab} onValueChange={(value) => setTab(String(value))} className={selected ? "hidden" : ""}>
+            <TabsList className="w-full">
+              <TabsTrigger value="triggers">Gatilhos</TabsTrigger>
+              {flow.notify && <TabsTrigger value="notify">Avisos</TabsTrigger>}
+              <TabsTrigger value="runs">Execuções</TabsTrigger>
+            </TabsList>
+            <TabsContent value="triggers" keepMounted className="pt-2">
               <TriggersPanel wsId={wsId} detail={detail} input={testInput} onInputChange={setTestInput} />
-              {flow.notify && <FlowNotifications wsId={wsId} flowId={flow.id} notify={flow.notify} />}
+            </TabsContent>
+            {flow.notify && (
+              <TabsContent value="notify" keepMounted className="pt-2">
+                <FlowNotifications wsId={wsId} flowId={flow.id} notify={flow.notify} />
+              </TabsContent>
+            )}
+            <TabsContent value="runs" keepMounted className="space-y-4 pt-2">
               <div className="space-y-2">
-                <p className="text-body font-semibold">Execuções</p>
                 {runs.data?.length === 0 && <p className={LABEL}>Nenhuma execução ainda.</p>}
                 {runs.data?.map((r) => (
                   <button
@@ -867,8 +828,8 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
                 ))}
               </div>
               {run.data && <RunPanel wsId={wsId} run={run.data} />}
-            </>
-          )}
+            </TabsContent>
+          </Tabs>
         </aside>
       </div>
       <StartTestDialog open={confirmTest} busy={startTest.isPending} onCancel={() => setConfirmTest(false)} onConfirm={beginTest} />
@@ -889,5 +850,9 @@ export function FlowEditor(props: { wsId: string; flowId: string; onClose: () =>
     queryFn: () => flowsApi.get(props.flowId),
   });
   if (!detail.data) return null;
-  return <Canvas wsId={props.wsId} detail={detail.data} onClose={props.onClose} />;
+  return (
+    <ReactFlowProvider>
+      <Canvas wsId={props.wsId} detail={detail.data} onClose={props.onClose} />
+    </ReactFlowProvider>
+  );
 }
