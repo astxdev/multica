@@ -95,7 +95,7 @@ describe("node rename", () => {
     expect(renameInNode({ id: "agent_1", type: "agent", position }, "agent_1", "pesquisa").id).toBe("pesquisa");
   });
 
-  it.each(["comment_children", "publish_social"])("follows a rename in the source step of a %s node", (type) => {
+  it.each(["comment_children", "publish_social", "send_approval"])("follows a rename in the source step of a %s node", (type) => {
     const node = renameInNode({ id: "pub", type, position, field: "agent_1" }, "agent_1", "pesquisa");
     expect(node.field).toBe("pesquisa");
     // Another step's id that merely looks similar is left alone.

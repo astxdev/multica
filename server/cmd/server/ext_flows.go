@@ -26,7 +26,7 @@ import (
 
 // startFlowEngine starts the flow executor for the lifetime of the process.
 // It does nothing while the ext_flows flag is off.
-func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *service.IssueService, tasks *service.TaskService, mail *service.EmailService) {
+func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *service.IssueService, tasks *service.TaskService, mail *service.EmailService, statuses *handler.Handler) {
 	if pool == nil || flags == nil || issues == nil || tasks == nil || !flags.IsEnabled(context.Background(), ext.FlagFlows, false) {
 		return
 	}
@@ -63,6 +63,10 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 			}
 			return res.Issue.ID, nil
 		},
+	}
+	if engine.RequireClientApproval && statuses != nil {
+		engine.Hermes = ext.HermesFromEnv()
+		engine.SendToReview = statuses.SendIssueToClientReview
 	}
 	go engine.Run(context.Background())
 	if mail != nil {

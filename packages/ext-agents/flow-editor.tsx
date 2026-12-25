@@ -153,6 +153,26 @@ function NodePanel(props: {
           </span>
         </label>
       )}
+      {step.type === "send_approval" && (
+        <>
+          <label className={FIELD}>
+            <span className={LABEL}>Passo que cria os posts</span>
+            <NativeSelect size="sm" value={step.field ?? ""} onChange={(e) => onChange({ field: e.target.value })}>
+              <NativeSelectOption value="">Escolha um passo de agente</NativeSelectOption>
+              {props.graph.nodes.filter((n) => n.type === "agent").map((n) => (
+                <NativeSelectOption key={n.id} value={n.id}>{n.id}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className={FIELD}>
+            <span className={LABEL}>Esperar por outros posts (minutos)</span>
+            <Input type="number" min={0} max={1440} placeholder="30" value={step.value ?? ""} onChange={(e) => onChange({ value: e.target.value })} />
+          </label>
+          <p className="text-caption text-muted-foreground">
+            Manda ao contato do projeto um link só, pelo WhatsApp, com os posts deste passo e os outros do mesmo projeto que estão em revisão externa e ainda não foram enviados. Envia de segunda a sexta, das 9h às 18h. Em teste, nada é enviado.
+          </p>
+        </>
+      )}
       {step.type === "publish_social" && (
         <>
           <label className={FIELD}>

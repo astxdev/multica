@@ -220,7 +220,7 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, phone, reason, err := a.approvalContact(ctx, ws, project, contact)
+	name, phone, reason, err := approvalContact(ctx, a.DB, ws, project, contact)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to load contacts")
 		return
@@ -260,8 +260,8 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 
 // approvalContact is the person of the project who approves, or why there is
 // none, in pt-BR.
-func (a *API) approvalContact(ctx context.Context, ws, project, contact pgtype.UUID) (name, phone, reason string, err error) {
-	rows, err := a.DB.Query(ctx, `SELECT COALESCE(resource_ref->>'name', ''), COALESCE(resource_ref->>'phone', '')
+func approvalContact(ctx context.Context, q db.DBTX, ws, project, contact pgtype.UUID) (name, phone, reason string, err error) {
+	rows, err := q.Query(ctx, `SELECT COALESCE(resource_ref->>'name', ''), COALESCE(resource_ref->>'phone', '')
 		FROM project_resource
 		WHERE workspace_id = $1 AND project_id = $2 AND resource_type = 'contact' AND ($3::uuid IS NULL OR id = $3)
 		LIMIT 2`, ws, project, contact)

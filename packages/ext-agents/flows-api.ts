@@ -234,7 +234,7 @@ export function renameInNode(node: FlowNode, from: string, to: string, joins: Re
     field:
       node.field === undefined
         ? undefined
-        : (node.type === "comment_children" || node.type === "publish_social") && node.field === from
+        : ["comment_children", "publish_social", "send_approval"].includes(node.type) && node.field === from
           ? to
           : path(node.field),
   };
