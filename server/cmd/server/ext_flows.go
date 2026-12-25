@@ -177,7 +177,10 @@ func commentClientDecision(pool *pgxpool.Pool, bus *events.Bus, apply func(conte
 	return func(ctx context.Context, d ext.ClientDecision) error {
 		content := "✅ Cliente aprovou o post (" + d.ContactName + ")."
 		if !d.Approved {
-			content = "✏️ Cliente pediu ajuste (" + d.ContactName + "):\n\n> " + strings.ReplaceAll(d.Feedback, "\n", "\n> ")
+			content = "✏️ Cliente pediu ajuste (" + d.ContactName + "):"
+		}
+		if d.Feedback != "" {
+			content += "\n\n> " + strings.ReplaceAll(d.Feedback, "\n", "\n> ")
 		}
 		queries := db.New(pool)
 		issue, err := queries.GetIssue(ctx, d.IssueID)

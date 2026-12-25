@@ -56,11 +56,13 @@ export function approvalStatusLabel(link: ClientApproval, now: number): string {
  * @param phone - Digits with country code
  * @param name - Contact name, may be empty
  * @param url - Full approval link
+ * @param count - Posts the link covers
  * @returns wa.me URL
  */
-export function whatsappUrl(phone: string, name: string, url: string): string {
+export function whatsappUrl(phone: string, name: string, url: string, count = 1): string {
   const first = name.trim().split(/\s+/)[0];
-  const text = `Olá${first ? `, ${first}` : ""}! Seu post está pronto para aprovação: ${url}`;
+  const what = count > 1 ? `Você tem ${count} posts para aprovar` : "Seu post está pronto para aprovação";
+  const text = `Olá${first ? `, ${first}` : ""}! ${what}: ${url}`;
   return `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`;
 }
 
@@ -91,7 +93,49 @@ export function ninthDigitHint(link: ClientApproval): string {
   return "Se o cliente não receber, tire o 9 do número no contato do projeto e reenvie.";
 }
 
+const candidateSchema = z.object({
+  issue_id: z.string(),
+  title: z.string().default(""),
+  // Why the post cannot be sent yet; empty when it can.
+  reason: z.string().default(""),
+  // A link for it is still unanswered.
+  waiting: z.boolean().default(false),
+});
+
+export type ApprovalCandidate = z.output<typeof candidateSchema>;
+
+/** @param data - Raw JSON. @returns Posts in external review; empty when malformed. */
+export function parseCandidates(data: unknown): ApprovalCandidate[] {
+  return parseWithFallback<ApprovalCandidate[]>(data, z.array(candidateSchema), [], {
+    endpoint: "GET /api/ext/client-approvals/candidates",
+  });
+}
+
+const batchSchema = z.object({
+  path: z.string(),
+  count: z.number().default(0),
+  contact_name: z.string().default(""),
+  contact_phone: z.string().default(""),
+  sent_at: z.string().nullish(),
+  send_error: z.string().default(""),
+});
+
+export type ApprovalBatch = z.output<typeof batchSchema>;
+
+/** @param data - Raw JSON. @returns The new link, or null when malformed. */
+export function parseBatch(data: unknown): ApprovalBatch | null {
+  return parseWithFallback<ApprovalBatch | null>(data, batchSchema, null, {
+    endpoint: "POST /api/ext/client-approvals/batch",
+  });
+}
+
 export const approvalApi = {
+  /** Posts in external review of the same project as the issue. */
+  candidates: async (issueId: string) =>
+    parseCandidates(await api.extRequest(`/client-approvals/candidates?issue_id=${encodeURIComponent(issueId)}`)),
+  /** @returns One link for all the posts, with its path, sent only once. */
+  createBatch: async (issueIds: string[], send: boolean) =>
+    parseBatch(await api.extRequest("/client-approvals/batch", { method: "POST", body: { issue_ids: issueIds, send } })),
   list: async (issueId: string) =>
     parseApprovals(await api.extRequest(`/client-approvals?issue_id=${encodeURIComponent(issueId)}`)),
   /** @returns The new link with its path, which the server sends only once. */
