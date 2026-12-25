@@ -12,6 +12,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Workflow } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import type { Pricing } from "./reports-api";
+import { FlowReportsView } from "./reports-view";
 import { extApi } from "./api";
 import { FlowsTab } from "./flows-tab";
 import { extKeys } from "./keys";
@@ -40,12 +43,26 @@ export function useExtNavItems(wsId: string) {
  * Body of the flows page, below its header.
  *
  * @param props.wsId - Current workspace id
+ * @param props.pricing - The app's model prices, for the reports
  */
-export function ExtFlowsPage({ wsId }: { wsId: string }) {
+export function ExtFlowsPage({ wsId, pricing }: { wsId: string; pricing: Pricing }) {
   const config = useExtConfig(wsId);
   if (config.isLoading) return null;
   if (config.data?.flows !== true) {
     return <Empty>Os fluxos estão disponíveis para donos e administradores do workspace.</Empty>;
   }
-  return <FlowsTab wsId={wsId} />;
+  return (
+    <Tabs defaultValue="flows" className="gap-6">
+      <TabsList>
+        <TabsTrigger value="flows">Fluxos</TabsTrigger>
+        <TabsTrigger value="reports">Relatórios</TabsTrigger>
+      </TabsList>
+      <TabsContent value="flows">
+        <FlowsTab wsId={wsId} />
+      </TabsContent>
+      <TabsContent value="reports">
+        <FlowReportsView wsId={wsId} pricing={pricing} />
+      </TabsContent>
+    </Tabs>
+  );
 }

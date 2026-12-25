@@ -31,6 +31,7 @@ func (a *API) mountFlows(r chi.Router) {
 		r.Post("/flow-credentials", a.createCredential)
 		r.Delete("/flow-credentials/{id}", a.deleteCredential)
 		r.Get("/flows", a.listFlows)
+		r.Get("/flow-reports", a.flowReport)
 		r.Post("/flows", a.createFlow)
 		r.Get("/flows/{id}", a.getFlow)
 		r.Put("/flows/{id}", a.updateFlow)
@@ -235,6 +236,8 @@ func (a *API) deleteFlow(w http.ResponseWriter, r *http.Request) {
 		WITH RECURSIVE f AS (DELETE FROM ext_flow WHERE workspace_id = $1 AND id = $2 RETURNING id),
 		     s AS (DELETE FROM ext_service WHERE flow_id IN (SELECT id FROM f)),
 		     v AS (DELETE FROM ext_flow_version WHERE flow_id IN (SELECT id FROM f)),
+		     hi AS (DELETE FROM ext_flow_task_issue WHERE flow_id IN (SELECT id FROM f)),
+		     hf AS (DELETE FROM ext_flow_failure WHERE flow_id IN (SELECT id FROM f)),
 		     d AS (
 		       -- Its runs, and the runs of other flows that those created.
 		       SELECT id FROM ext_flow_run WHERE flow_id IN (SELECT id FROM f)
