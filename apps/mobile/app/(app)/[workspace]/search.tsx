@@ -132,6 +132,7 @@ function issueIconColor(status: IssueStatus): string {
     case "in_review":
       return "text-success";
     case "done":
+    case "published":
       return "text-info";
     case "blocked":
       return "text-destructive";

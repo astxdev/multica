@@ -297,6 +297,7 @@ const STATUS_BAR_BG: Record<IssueStatus, string> = {
   in_review_internal: "bg-review-internal",
   in_review: "bg-success",
   done: "bg-info",
+  published: "bg-published",
   blocked: "bg-destructive",
   cancelled: "bg-muted-foreground/40",
 };

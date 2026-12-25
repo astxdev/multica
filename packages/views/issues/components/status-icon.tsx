@@ -117,6 +117,22 @@ function DoneIcon() {
   );
 }
 
+/** Full circle with an upward arrow: the work left the workspace. */
+function PublishedIcon() {
+  return (
+    <ProgressCircle progress={1}>
+      <path
+        d="M7 10.25 L7 4 M4.25 6.5 L7 3.75 L9.75 6.5"
+        fill="none"
+        stroke="white"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </ProgressCircle>
+  );
+}
+
 /** Outer ring + prohibition slash (🚫 style) */
 function BlockedIcon() {
   return (
@@ -159,6 +175,7 @@ const STATUS_RENDERERS: Record<IssueStatus, () => React.ReactNode> = {
   in_review_internal: InReviewInternalIcon,
   in_review: InReviewIcon,
   done: DoneIcon,
+  published: PublishedIcon,
   blocked: BlockedIcon,
   cancelled: CancelledIcon,
 };

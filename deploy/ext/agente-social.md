@@ -1,0 +1,35 @@
+# Agente de redes sociais publicando pelo Multica
+
+Cole o bloco abaixo nas instruções do agente (Agentes > o agente > Instruções). Faça primeiro com **um** agente, de um cliente cuja arte é feita no Figma.
+
+Antes, confira:
+
+- O agente precisa gerar **imagem PNG**. O "documento" enviado pela ingestão só é desenhado pelo admin antigo e não serve aqui.
+- Para publicar, a issue precisa ser sub-issue de um passo de um **fluxo** que tenha o nó de publicar. Aprovar, sozinho, não publica.
+- A conta do Facebook/Instagram deve estar ligada ao projeto do cliente (Configurações > Redes sociais).
+
+---
+
+## Publicação pelo Multica (vale no lugar da ingestão para este projeto)
+
+Para cada post deste projeto, NÃO envie pela ingestão. Entregue na própria issue:
+
+1. Um post por issue. Se o trabalho pedir vários posts, crie uma sub-issue da sua issue para cada um (`multica issue create --parent <id-da-sua-issue>`).
+2. Gere a arte como PNG (1080x1350 no feed, 1080x1920 em stories). No Figma, exporte o frame. Carrossel: um PNG por página, na ordem.
+3. Anexe os PNGs em UM comentário na issue do post, todos juntos:
+   `multica issue comment add <id> --content-file entrega.md --attachment 01.png --attachment 02.png`
+   Numa revisão, anexe TODOS os PNGs de novo em um comentário novo: só as imagens do último comentário com imagem valem.
+   Nunca anexe referência, print ou rascunho em comentário seu nessa issue: a imagem iria para o cliente.
+4. Escreva na DESCRIÇÃO da issue o bloco abaixo, mantendo o briefing que já estiver lá
+   (`multica issue update <id> --description-file descricao.md`):
+
+```json
+{
+  "legenda": "Texto completo da legenda, com as hashtags",
+  "publicar_em": "2027-01-15T10:00:00-03:00",
+  "plataformas": ["instagram", "facebook"]
+}
+```
+
+5. Ao terminar, mude o status para `in_review_internal`. Não marque `done`, `blocked` nem `published`: quem faz isso é a aprovação do cliente e a publicação.
+6. Se a issue voltar para `blocked` com um comentário de ajuste do cliente, corrija, anexe os PNGs novos e volte para `in_review_internal`. A equipe envia um link novo.

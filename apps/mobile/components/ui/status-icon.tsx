@@ -29,6 +29,7 @@ const STATUS_COLOR: Record<IssueStatus, string> = {
   in_review_internal: "#a855f7", // review-internal
   in_review: "#22c55e", // success
   done: "#3b82f6", // info
+  published: "#0d9488", // published
   blocked: "#dc2626", // destructive
   cancelled: "#71717a",
 };
@@ -148,7 +149,7 @@ export function StatusIcon({
         <ProgressCircle progress={0.625} color={color} />
       ) : status === "in_review" ? (
         <ProgressCircle progress={0.75} color={color} />
-      ) : status === "done" ? (
+      ) : status === "done" || status === "published" ? (
         <ProgressCircle progress={1} color={color}>
           <DoneCheck />
         </ProgressCircle>

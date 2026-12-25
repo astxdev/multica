@@ -94,11 +94,13 @@ cd /docker/multica-boqu && docker compose up -d
 
 ## 5. Testar
 
+Em `WHATSAPP_MODE=bot`, o seu próprio número serve para o teste.
+
 1. Num projeto de teste, cadastre **o seu próprio número** como contato.
 2. Numa issue com o bloco do post e uma imagem, clique em **Enviar no WhatsApp**.
 3. Confira se a mensagem chegou e se o link abre no celular.
 
-Números brasileiros antigos podem estar registrados no WhatsApp sem o nono dígito. Se o painel disser "enviado" e nada chegar, teste o número sem o 9.
+**Nono dígito:** o Hermes envia para o número exatamente como está no contato, e responde "entregue" mesmo que ele não exista no WhatsApp. Muitas contas brasileiras estão registradas sem o 9: cadastre o número como ele aparece no WhatsApp.
 
 ## Regras do lembrete
 

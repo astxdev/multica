@@ -5,6 +5,7 @@
 package ext
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 func (a *API) mountSocial(r chi.Router) {
@@ -38,6 +42,8 @@ type SocialConnection struct {
 	IGUserID     string    `json:"ig_user_id"`
 	HasInstagram bool      `json:"has_instagram"`
 	CreatedAt    time.Time `json:"created_at"`
+	// ProjectID ties the connection to one client; empty means any.
+	ProjectID string `json:"project_id"`
 }
 
 // SocialPostRow is one queued, scheduled or finished post.
@@ -63,11 +69,11 @@ func (a *API) meta() *Meta {
 	return NewMeta()
 }
 
-const connectionSelect = `SELECT id::text, name, page_id, page_name, ig_user_id, created_at FROM ext_social_connection`
+const connectionSelect = `SELECT id::text, name, page_id, page_name, ig_user_id, created_at, COALESCE(project_id::text, '') FROM ext_social_connection`
 
 func scanConnection(row pgx.Row) (SocialConnection, error) {
 	var c SocialConnection
-	if err := row.Scan(&c.ID, &c.Name, &c.PageID, &c.PageName, &c.IGUserID, &c.CreatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &c.PageID, &c.PageName, &c.IGUserID, &c.CreatedAt, &c.ProjectID); err != nil {
 		return c, err
 	}
 	c.HasInstagram = c.IGUserID != ""
@@ -99,6 +105,37 @@ type connectionInput struct {
 	Name   string `json:"name"`
 	PageID string `json:"page_id"`
 	Token  string `json:"token"`
+	// ProjectID is left alone when absent; "" unties the connection.
+	ProjectID *string `json:"project_id"`
+}
+
+// project validates the requested project. ok is false after an error answer.
+func (a *API) connectionProject(w http.ResponseWriter, r *http.Request, ws pgtype.UUID, in *string) (project pgtype.UUID, ok bool) {
+	if in == nil || *in == "" {
+		return project, true
+	}
+	project, err := util.ParseUUID(*in)
+	if err == nil {
+		var found bool
+		err = a.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM project WHERE id = $1 AND workspace_id = $2)`, project, ws).Scan(&found)
+		if err == nil && found {
+			return project, true
+		}
+	}
+	respondError(w, http.StatusBadRequest, "projeto inválido")
+	return pgtype.UUID{}, false
+}
+
+// tieConnection stores the project chosen in the request, if one was sent.
+func (a *API) tieConnection(ctx context.Context, ws pgtype.UUID, conn *SocialConnection, in *string, project pgtype.UUID) error {
+	if in == nil {
+		return nil
+	}
+	if _, err := a.DB.Exec(ctx, `UPDATE ext_social_connection SET project_id = $3 WHERE id = $1 AND workspace_id = $2`, conn.ID, ws, project); err != nil {
+		return err
+	}
+	conn.ProjectID = *in
+	return nil
 }
 
 // metaProblem turns a Graph error into an answer the person can act on.
@@ -130,6 +167,10 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "informe o nome e o token")
 		return
 	}
+	project, ok := a.connectionProject(w, r, ws, in.ProjectID)
+	if !ok {
+		return
+	}
 	box, err := SecretBoxFromEnv()
 	if err != nil {
 		respondError(w, http.StatusServiceUnavailable, err.Error())
@@ -148,10 +189,14 @@ func (a *API) createConnection(w http.ResponseWriter, r *http.Request) {
 	conn, err := scanConnection(a.DB.QueryRow(r.Context(), `
 		INSERT INTO ext_social_connection (workspace_id, name, page_id, page_name, ig_user_id, token_enc, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id::text, name, page_id, page_name, ig_user_id, created_at`,
+		RETURNING id::text, name, page_id, page_name, ig_user_id, created_at, COALESCE(project_id::text, '')`,
 		ws, in.Name, info.PageID, info.PageName, info.IGUserID, sealed, user))
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to save connection")
+		return
+	}
+	if err := a.tieConnection(r.Context(), ws, &conn, in.ProjectID, project); err != nil {
+		respondError(w, http.StatusInternalServerError, "conexão salva, mas não foi possível ligar o projeto")
 		return
 	}
 	respond(w, http.StatusCreated, conn)
@@ -183,12 +228,20 @@ func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "connection not found")
 		return
 	}
+	project, ok := a.connectionProject(w, r, ws, in.ProjectID)
+	if !ok {
+		return
+	}
 	if in.Token == "" {
 		conn, err := scanConnection(a.DB.QueryRow(r.Context(), `
 			UPDATE ext_social_connection SET name = $3, updated_at = now() WHERE id = $1 AND workspace_id = $2
-			RETURNING id::text, name, page_id, page_name, ig_user_id, created_at`, id, ws, in.Name))
+			RETURNING id::text, name, page_id, page_name, ig_user_id, created_at, COALESCE(project_id::text, '')`, id, ws, in.Name))
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "failed to save connection")
+			return
+		}
+		if err := a.tieConnection(r.Context(), ws, &conn, in.ProjectID, project); err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to save the project")
 			return
 		}
 		respond(w, http.StatusOK, conn)
@@ -213,13 +266,17 @@ func (a *API) updateConnection(w http.ResponseWriter, r *http.Request) {
 	conn, err := scanConnection(a.DB.QueryRow(r.Context(), `
 		UPDATE ext_social_connection SET name = $3, token_enc = $4, page_name = $5, ig_user_id = $6, updated_at = now()
 		WHERE id = $1 AND workspace_id = $2
-		RETURNING id::text, name, page_id, page_name, ig_user_id, created_at`, id, ws, in.Name, sealed, info.PageName, info.IGUserID))
+		RETURNING id::text, name, page_id, page_name, ig_user_id, created_at, COALESCE(project_id::text, '')`, id, ws, in.Name, sealed, info.PageName, info.IGUserID))
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to save connection")
 		return
 	}
 	// A token swap is the fix for posts that failed on an expired token, so give them another go.
 	_, _ = a.DB.Exec(r.Context(), `UPDATE ext_social_post SET status = 'queued', attempts = 0, next_attempt_at = now(), updated_at = now() WHERE connection_id = $1 AND workspace_id = $2 AND status = 'failed' AND error LIKE '%token%'`, id, ws)
+	if err := a.tieConnection(r.Context(), ws, &conn, in.ProjectID, project); err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to save the project")
+		return
+	}
 	respond(w, http.StatusOK, conn)
 }
 
@@ -282,7 +339,7 @@ func (a *API) testConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := scanConnection(a.DB.QueryRow(r.Context(), `
 		UPDATE ext_social_connection SET page_name = $3, ig_user_id = $4, updated_at = now() WHERE id = $1 AND workspace_id = $2
-		RETURNING id::text, name, page_id, page_name, ig_user_id, created_at`, id, ws, info.PageName, info.IGUserID))
+		RETURNING id::text, name, page_id, page_name, ig_user_id, created_at, COALESCE(project_id::text, '')`, id, ws, info.PageName, info.IGUserID))
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to save connection")
 		return

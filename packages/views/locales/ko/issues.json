@@ -13,6 +13,7 @@
     "in_review_internal": "내부 리뷰 중",
     "in_review": "외부 리뷰 중",
     "done": "완료",
+    "published": "게시됨",
     "blocked": "막힘",
     "cancelled": "취소됨"
   },

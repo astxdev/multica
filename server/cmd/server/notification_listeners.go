@@ -27,6 +27,7 @@ var statusLabels = map[string]string{
 	"in_review_internal": "In Review - Internal",
 	"in_review":          "In Review - External",
 	"done":               "Done",
+	"published":          "Published",
 	"blocked":            "Blocked",
 	"cancelled":          "Cancelled",
 }
@@ -102,6 +103,7 @@ var delegatedStatusNotify = map[string]bool{
 	"in_review_internal": true,
 	"in_review":          true,
 	"done":               true,
+	"published":          true,
 	"cancelled":          true,
 	"blocked":            true,
 }
@@ -209,6 +211,7 @@ var terminalStatusForTaskFailedDismiss = map[string]bool{
 	"in_review_internal": true,
 	"in_review":          true,
 	"done":               true,
+	"published":          true,
 	"cancelled":          true,
 }
 

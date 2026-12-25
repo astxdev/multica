@@ -12,6 +12,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
+import { projectListOptions } from "@multica/core/projects/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -40,18 +41,20 @@ import {
  */
 function ConnectionDialog(props: {
   connection?: SocialConnection;
+  projects: { id: string; title: string }[];
   pending: boolean;
-  onSave: (input: { name: string; token: string; pageId: string }) => void;
+  onSave: (input: { name: string; token: string; pageId: string; projectId: string }) => void;
   onClose: () => void;
 }) {
   const editing = props.connection !== undefined;
   const [name, setName] = useState(props.connection?.name ?? "");
   const [token, setToken] = useState("");
   const [pageId, setPageId] = useState("");
+  const [projectId, setProjectId] = useState(props.connection?.project_id ?? "");
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    props.onSave({ name: name.trim(), token: token.trim(), pageId: pageId.trim() });
+    props.onSave({ name: name.trim(), token: token.trim(), pageId: pageId.trim(), projectId });
   };
 
   return (
@@ -68,6 +71,20 @@ function ConnectionDialog(props: {
           <div className="space-y-1.5">
             <Label htmlFor="ext-social-name">Nome (ex.: o cliente)</Label>
             <Input id="ext-social-name" required value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="ext-social-project">Projeto do cliente</Label>
+            <select
+              id="ext-social-project"
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              className="w-full rounded-md border bg-transparent px-2 py-1.5 text-body"
+            >
+              <option value="">Nenhum (aceita qualquer projeto)</option>
+              {props.projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.title}</option>
+              ))}
+            </select>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ext-social-token">{editing ? "Novo token (deixe vazio para só renomear)" : "Token de acesso"}</Label>
@@ -98,12 +115,13 @@ function ConnectionDialog(props: {
 
 function Connections({ wsId }: { wsId: string }) {
   const connections = useQuery({ queryKey: extKeys.socialConnections(wsId), queryFn: socialApi.connections });
+  const projects = useQuery(projectListOptions(wsId)).data ?? [];
   const [dialog, setDialog] = useState<"new" | SocialConnection | null>(null);
   const save = useExtMutation(
     wsId,
-    async (input: { id?: string; name: string; token: string; pageId: string }) => {
-      if (input.id) await socialApi.updateConnection(input.id, { name: input.name, token: input.token || undefined });
-      else await socialApi.createConnection({ name: input.name, token: input.token, page_id: input.pageId || undefined });
+    async (input: { id?: string; name: string; token: string; pageId: string; projectId: string }) => {
+      if (input.id) await socialApi.updateConnection(input.id, { name: input.name, token: input.token || undefined, project_id: input.projectId });
+      else await socialApi.createConnection({ name: input.name, token: input.token, page_id: input.pageId || undefined, project_id: input.projectId });
       setDialog(null);
       toast.success("Conexão salva");
     },
@@ -130,6 +148,8 @@ function Connections({ wsId }: { wsId: string }) {
                 Facebook: {c.page_name || c.page_id}
                 {" · "}
                 {c.has_instagram ? "Instagram conectado" : "sem Instagram ligado à Página"}
+                {" · "}
+                {c.project_id ? `Projeto: ${projects.find((p) => p.id === c.project_id)?.title ?? "removido"}` : "sem projeto"}
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -150,6 +170,7 @@ function Connections({ wsId }: { wsId: string }) {
       {dialog !== null && (
         <ConnectionDialog
           connection={dialog === "new" ? undefined : dialog}
+          projects={projects}
           pending={save.isPending}
           onClose={() => setDialog(null)}
           onSave={(input) => save.mutate({ ...input, id: dialog === "new" ? undefined : dialog.id })}

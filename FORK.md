@@ -49,6 +49,14 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - `FF_EXT_FLOWS=true`: fluxos de agentes (canvas, executor, webhook em `/api/ext-hooks/{token}` e agenda)
 - `FF_EXT_CLIENT_APPROVAL=true`: o nó de publicar só enfileira posts aprovados pelo cliente. Desligada também no compose: ao ligar, fluxos com publicação passam a esperar o cliente. Envio e lembrete por WhatsApp: `deploy/ext/HERMES.md`
 
+## Status "published" e regras da publicação
+
+- Status próprio do fork, depois de `done` (migrations 9033/9034). Conta como concluído em todo lugar onde `done` conta. **No merge do upstream:** uma migration nova que recrie `issue_status_check` precisa manter `published`, e todo ponto novo que compare `status = 'done'` precisa incluí-lo.
+- Resposta do cliente: aprovar leva a `done`, pedir ajuste leva a `blocked`. Com todos os posts no ar, a issue vai para `published`.
+- Arte do post: imagens do último comentário de agente que tenha imagens, ou as anexadas na própria issue depois dele. Imagens em comentários de pessoas não entram.
+- Uma conta social pode ser ligada a um projeto; o nó de publicar recusa posts de outro projeto.
+- Instruções para os agentes: `deploy/ext/agente-social.md`.
+
 ## Ligar sem o LiteLLM
 
 Guardrails e limite por runtime não dependem do LiteLLM. Sem o `docker-compose.ext.yml`, basta passar as flags ao backend no seu `docker-compose.override.yml`:

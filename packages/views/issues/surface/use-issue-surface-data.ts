@@ -44,7 +44,7 @@ const EMPTY_PROJECTS: Project[] = [];
 function ganttCanvasRows(issues: Issue[], showCompleted: boolean): Issue[] {
   const dated = issues.filter((i) => i.start_date || i.due_date);
   if (showCompleted) return dated;
-  return dated.filter((i) => i.status !== "done" && i.status !== "cancelled");
+  return dated.filter((i) => i.status !== "done" && i.status !== "published" && i.status !== "cancelled");
 }
 
 export interface IssueSurfaceData {

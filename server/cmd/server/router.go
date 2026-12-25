@@ -964,7 +964,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// FORK: public flow trigger, authenticated by the token in the path (RF-25).
 	r.Post("/api/ext-hooks/{token}", (&ext.API{DB: pool, Flags: opts.FeatureFlags}).Webhook)
 	// FORK: public client approval page, authenticated by the token in the path.
-	(&ext.ApprovalPage{DB: pool, Flags: opts.FeatureFlags, MediaPath: h.SocialPreviewPath, OnDecision: commentClientDecision(pool, bus)}).Mount(r)
+	(&ext.ApprovalPage{DB: pool, Flags: opts.FeatureFlags, MediaPath: h.SocialPreviewPath, OnDecision: commentClientDecision(pool, bus, h.ApplyClientDecision)}).Mount(r)
 
 	// WebSocket
 	mc := &membershipChecker{queries: queries}

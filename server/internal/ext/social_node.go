@@ -84,13 +84,29 @@ type plannedPost struct {
 	Hash string
 }
 
-// issueImages lists the images attached to an issue or to its comments, oldest first.
-// This is where the designer's art lands when it is pasted into the issue.
+// issueImages lists the art of a post, oldest first. The latest delivery wins:
+// the images of the newest agent comment that has any, unless images were
+// attached to the issue itself after it. Without an agent delivery, the images
+// attached to the issue are used. Images in people's comments are never
+// published: they are usually references and screenshots.
 func issueImages(ctx context.Context, tx db.DBTX, ws, issue pgtype.UUID) ([]socialMedia, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id::text FROM attachment
-		WHERE workspace_id = $1 AND content_type LIKE 'image/%'
-		  AND (issue_id = $2 OR comment_id IN (SELECT id FROM comment WHERE issue_id = $2))
+		WITH delivery AS (
+			SELECT c.id, c.created_at FROM comment c
+			WHERE c.workspace_id = $1 AND c.issue_id = $2 AND c.author_type = 'agent'
+			  AND EXISTS (SELECT 1 FROM attachment a WHERE a.comment_id = c.id AND a.content_type LIKE 'image/%')
+			ORDER BY c.created_at DESC, c.id DESC LIMIT 1
+		), direct AS (
+			SELECT id, created_at FROM attachment
+			WHERE workspace_id = $1 AND issue_id = $2 AND comment_id IS NULL AND content_type LIKE 'image/%'
+			  AND created_at > COALESCE((SELECT created_at FROM delivery), '-infinity')
+		)
+		SELECT id::text FROM (
+			SELECT id, created_at FROM direct
+			UNION ALL
+			SELECT a.id, a.created_at FROM attachment a JOIN delivery d ON a.comment_id = d.id
+			WHERE a.content_type LIKE 'image/%' AND NOT EXISTS (SELECT 1 FROM direct)
+		) art
 		ORDER BY created_at, id`, ws, issue)
 	if err != nil {
 		return nil, err
@@ -106,6 +122,35 @@ func issueImages(ctx context.Context, tx db.DBTX, ws, issue pgtype.UUID) ([]soci
 	return out, nil
 }
 
+// checkConnectionProject stops a flow from publishing one client's post on
+// another's accounts. It returns the problem in pt-BR, or "" when all is well.
+func checkConnectionProject(ctx context.Context, tx pgx.Tx, ws, connection pgtype.UUID, children []childIssue) (string, error) {
+	ids := make([]pgtype.UUID, 0, len(children))
+	for _, c := range children {
+		if c.Status != "cancelled" {
+			ids = append(ids, c.ID)
+		}
+	}
+	var wrong bool
+	// A tied connection only takes posts of its project; a project with its own
+	// connection cannot use a connection that is not tied to it.
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM issue i, ext_social_connection conn
+			WHERE conn.id = $2 AND conn.workspace_id = $1 AND i.workspace_id = $1 AND i.id = ANY($3)
+			  AND i.project_id IS DISTINCT FROM conn.project_id
+			  AND (conn.project_id IS NOT NULL OR EXISTS (
+				SELECT 1 FROM ext_social_connection own WHERE own.workspace_id = $1 AND own.project_id = i.project_id))
+		)`, ws, connection, ids).Scan(&wrong)
+	if err != nil {
+		return "", fmt.Errorf("check connection project: %w", err)
+	}
+	if wrong {
+		return "a conta escolhida no nó não é a do projeto destes posts: confira a conexão em Configurações > Redes sociais", nil
+	}
+	return "", nil
+}
+
 // planPosts validates every sub-issue that was not cancelled. It never queues a
 // partial batch: one problem is reported for each broken issue and the caller
 // fails the node, so the person fixes the issues and retries the run.
@@ -113,8 +158,8 @@ func planPosts(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, children []childI
 	var posts []plannedPost
 	var problems []string
 	for _, c := range children {
-		if c.Status == "cancelled" {
-			continue // rejected by the reviewer
+		if c.Status == "cancelled" || c.Status == "published" {
+			continue // rejected by the reviewer, or already on the networks
 		}
 		fail := func(format string, args ...any) {
 			problems = append(problems, fmt.Sprintf("%q: %s", c.Title, fmt.Sprintf(format, args...)))
@@ -186,6 +231,13 @@ func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, run flowRun, 
 	}
 	if err != nil {
 		return stepResult{}, err
+	}
+	problem, err := checkConnectionProject(ctx, tx, run.ws, connID, children)
+	if err != nil {
+		return stepResult{}, err
+	}
+	if problem != "" {
+		return failed(problem), nil
 	}
 	now := e.now()
 	posts, problems, err := planPosts(ctx, tx, run.ws, children, igUser != "", now)

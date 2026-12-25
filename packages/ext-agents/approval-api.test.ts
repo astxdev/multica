@@ -3,7 +3,7 @@
  * @description Checks parsing, status text and the WhatsApp address of approval links.
  */
 import { describe, expect, it } from "vitest";
-import { approvalStatusLabel, deliveryLabel, parseApprovals, whatsappUrl } from "./approval-api";
+import { approvalStatusLabel, deliveryLabel, ninthDigitHint, parseApprovals, whatsappUrl } from "./approval-api";
 
 const link = (over: Record<string, unknown>) =>
   parseApprovals([{ id: "a1", status: "pending", expires_at: "2027-01-01T00:00:00Z", ...over }])[0]!;
@@ -26,8 +26,18 @@ describe("client approval links", () => {
 
   it("tells what happened with the delivery", () => {
     expect(deliveryLabel(link({ sent_at: null }))).toBe("");
-    expect(deliveryLabel(link({ sent_at: "2026-12-25T00:00:00Z" }))).toBe("Enviado no WhatsApp");
+    expect(deliveryLabel(link({ sent_at: "2026-12-25T00:00:00Z", contact_phone: "551133334444" }))).toBe(
+      "Enviado ao número +551133334444",
+    );
     expect(deliveryLabel(link({ send_error: "x" }))).toBe("Falha no envio: x");
+  });
+
+  it("suggests dropping the ninth digit only for a sent Brazilian number that has it", () => {
+    const sent = { sent_at: "2026-12-25T00:00:00Z" };
+    expect(ninthDigitHint(link({ ...sent, contact_phone: "5531999990000" }))).toContain("tire o 9");
+    expect(ninthDigitHint(link({ ...sent, contact_phone: "553199990000" }))).toBe("");
+    expect(ninthDigitHint(link({ contact_phone: "5531999990000" }))).toBe("");
+    expect(ninthDigitHint(link({ ...sent, status: "approved", contact_phone: "5531999990000" }))).toBe("");
   });
 
   it("builds the WhatsApp address with the message encoded", () => {

@@ -36,8 +36,8 @@ func TestBuildSearchQuery_SingleTerm(t *testing.T) {
 	}
 
 	// Should exclude closed issues by default.
-	if !strings.Contains(query, "NOT IN ('done', 'cancelled')") {
-		t.Error("query should exclude done/cancelled when includeClosed=false")
+	if !strings.Contains(query, "NOT IN ('done', 'published', 'cancelled')") {
+		t.Error("query should exclude done/published/cancelled when includeClosed=false")
 	}
 }
 

@@ -370,7 +370,7 @@ var issueSearchCmd = &cobra.Command{
 }
 
 var validIssueStatuses = []string{
-	"backlog", "todo", "in_progress", "in_review_internal", "in_review", "done", "blocked", "cancelled",
+	"backlog", "todo", "in_progress", "in_review_internal", "in_review", "done", "published", "blocked", "cancelled",
 }
 
 var validIssuePriorities = []string{
@@ -952,7 +952,7 @@ func runIssueChildren(cmd *cobra.Command, args []string) error {
 		}
 		stages[gi].Issues = append(stages[gi].Issues, c)
 		stages[gi].Total++
-		if st := strVal(c, "status"); st == "done" || st == "cancelled" {
+		if st := strVal(c, "status"); st == "done" || st == "published" || st == "cancelled" {
 			stages[gi].Done++
 		}
 	}

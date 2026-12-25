@@ -13,7 +13,7 @@ describe("social api parsing", () => {
 
   it("defaults fields a newer or older server leaves out", () => {
     expect(parseConnections([{ id: "c1" }])).toEqual([
-      { id: "c1", name: "", page_id: "", page_name: "", ig_user_id: "", has_instagram: false, created_at: "" },
+      { id: "c1", name: "", page_id: "", page_name: "", ig_user_id: "", has_instagram: false, created_at: "", project_id: "" },
     ]);
     expect(parsePosts([{ id: "p1", status: "queued" }])[0]).toMatchObject({ id: "p1", status: "queued", error: "", attempts: 0 });
   });

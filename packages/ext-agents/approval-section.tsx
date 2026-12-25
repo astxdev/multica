@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { Button } from "@multica/ui/components/ui/button";
 import { extApi } from "./api";
-import { approvalApi, approvalStatusLabel, deliveryLabel, whatsappUrl, type ClientApproval } from "./approval-api";
+import { approvalApi, approvalStatusLabel, deliveryLabel, ninthDigitHint, whatsappUrl, type ClientApproval } from "./approval-api";
 import { extKeys } from "./keys";
 import { useExtMutation } from "./shared";
 
@@ -63,6 +63,7 @@ function ApprovalSection({ issueId, hasPost }: { issueId: string; hasPost: boole
         </p>
       )}
       {latest && deliveryLabel(latest) && <p className="text-caption text-muted-foreground">{deliveryLabel(latest)}</p>}
+      {latest && ninthDigitHint(latest) && <p className="text-caption">{ninthDigitHint(latest)}</p>}
       {latest?.feedback && <p className="whitespace-pre-wrap text-caption">{latest.feedback}</p>}
       {fresh && (
         <>
