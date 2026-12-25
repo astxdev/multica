@@ -7,6 +7,7 @@ O que este fork (astx) acrescenta ao Multica e onde ele encosta no código do up
 | Caminho | Conteúdo |
 | --- | --- |
 | `server/internal/ext/` | Feature flags, catálogo de modelos, gateway LiteLLM, limite por runtime, API `/api/ext` |
+| `server/internal/ext/client_approval*.go` | Aprovação do post pelo cliente: links, página pública `/api/ext-approval/{token}` e barreira no nó de publicar |
 | `server/migrations/9001_*` em diante | Tabelas `ext_*` (migrations do fork começam em 9001) |
 | `server/pkg/db/generated/ext_dbtx.go` | Expõe o `DBTX` do sqlc para o módulo `ext`. Arquivo próprio dentro de um diretório gerado |
 | `packages/ext-agents/` | Abas "Modelos e limites", "Guardrails", "Equipe de agentes", "Versões de skills", "Execuções" e "Fluxos" nas Configurações do app web |
@@ -29,7 +30,8 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Método `extRequest` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
-| `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` | Monta o botão flutuante de ajuda (o vídeo é um embed do YouTube) |
+| `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` | Monta o botão flutuante de ajuda (o vídeo é um embed do YouTube) e preenche o espaço da lateral da issue |
+| `packages/views/issues/components/issue-detail.tsx` (+ `ext-issue-slot.tsx`, `index.ts`) | Espaço na lateral da issue, usado pela seção "Aprovação do cliente" |
 | `apps/web/next.config.ts` | `@multica/ext-agents` em `transpilePackages` |
 | `apps/web/app/globals.css` | `@source` do Tailwind para o pacote do fork |
 | `apps/web/package.json` | Dependência `@multica/ext-agents` |
@@ -45,6 +47,7 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - `FF_EXT_GUARDRAILS=true`: perfis de guardrail, aprovação humana e teto de custo
 - `FF_EXT_VERSIONS=true`: ficha do agente, versões de skills e de agentes, histórico de execuções
 - `FF_EXT_FLOWS=true`: fluxos de agentes (canvas, executor, webhook em `/api/ext-hooks/{token}` e agenda)
+- `FF_EXT_CLIENT_APPROVAL=true`: o nó de publicar só enfileira posts aprovados pelo cliente. Desligada também no compose: ao ligar, fluxos com publicação passam a esperar o cliente. Envio e lembrete por WhatsApp: `deploy/ext/HERMES.md`
 
 ## Ligar sem o LiteLLM
 

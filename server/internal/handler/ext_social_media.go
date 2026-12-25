@@ -51,3 +51,11 @@ func (h *Handler) SocialMediaData(ctx context.Context, attachmentID string) ([]b
 	data, err := io.ReadAll(io.LimitReader(reader, 20<<20))
 	return data, att.Filename, err
 }
+
+// SocialPreviewPath returns a signed, time-limited, same-origin path to an
+// attachment, for the client approval page.
+func (h *Handler) SocialPreviewPath(attachmentID string) string {
+	exp := time.Now().Add(socialMediaLinkTTL).Unix()
+	return "/api/attachments/" + attachmentID + "/signed-download" +
+		"?exp=" + strconv.FormatInt(exp, 10) + "&sig=" + signAttachmentCapability(attachmentID, exp)
+}

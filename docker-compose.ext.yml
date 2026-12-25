@@ -21,6 +21,9 @@ services:
       FF_EXT_GUARDRAILS: ${FF_EXT_GUARDRAILS:-true}
       FF_EXT_VERSIONS: ${FF_EXT_VERSIONS:-true}
       FF_EXT_FLOWS: ${FF_EXT_FLOWS:-true}
+      FF_EXT_CLIENT_APPROVAL: ${FF_EXT_CLIENT_APPROVAL:-false}
+      EXT_HERMES_WEBHOOK_URL: ${EXT_HERMES_WEBHOOK_URL:-}
+      EXT_HERMES_WEBHOOK_SECRET: ${EXT_HERMES_WEBHOOK_SECRET:-}
       EXT_SECRETS_KEY: ${EXT_SECRETS_KEY:-}
       MULTICA_EXT_LITELLM_URL: http://litellm:4000
       # How agent processes reach LiteLLM. The default fits a daemon running

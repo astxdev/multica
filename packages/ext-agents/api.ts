@@ -16,6 +16,8 @@ const configSchema = z.object({
   guardrails: z.boolean().default(false),
   versions: z.boolean().default(false),
   flows: z.boolean().default(false),
+  client_approval: z.boolean().default(false),
+  client_approval_send: z.boolean().default(false),
 });
 
 const modelSchema = z.object({
@@ -57,7 +59,7 @@ export function parseExtConfig(data: unknown): ExtConfig {
   return parseWithFallback<ExtConfig>(
     data,
     configSchema,
-    { model_gateway: false, runtime_limits: false, guardrails: false, versions: false, flows: false },
+    { model_gateway: false, runtime_limits: false, guardrails: false, versions: false, flows: false, client_approval: false, client_approval_send: false },
     { endpoint: "GET /api/ext/config" },
   );
 }

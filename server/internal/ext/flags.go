@@ -17,6 +17,8 @@ const (
 	FlagGuardrails    = "ext_guardrails"
 	FlagVersions      = "ext_versions"
 	FlagFlows         = "ext_flows"
+	// FlagClientApproval requires the client to approve a post before it is queued.
+	FlagClientApproval = "ext_client_approval"
 )
 
 func enabled(ctx context.Context, flags *featureflag.Service, key string) bool {

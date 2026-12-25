@@ -30,6 +30,8 @@ type API struct {
 	NextRun func(cron, timezone string) (time.Time, error)
 	// Meta is the Graph API client for social connections; defaults to production.
 	Meta *Meta
+	// Hermes sends approval links by WhatsApp; nil when not configured.
+	Hermes *Hermes
 }
 
 // Model is a catalog entry (RF-01).
@@ -74,6 +76,7 @@ func (a *API) Mount(r chi.Router, guards ...func(http.Handler) http.Handler) {
 		a.mountAgentCards(r)
 		a.mountFlows(r)
 		a.mountSocial(r)
+		a.mountClientApprovals(r)
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireFlag(FlagModelGateway))
 			r.Get("/models", a.listModels)
@@ -136,11 +139,13 @@ func pathID(w http.ResponseWriter, r *http.Request) (pgtype.UUID, bool) {
 
 func (a *API) getConfig(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]bool{
-		"model_gateway":  enabled(r.Context(), a.Flags, FlagModelGateway),
-		"runtime_limits": enabled(r.Context(), a.Flags, FlagRuntimeLimits),
-		"guardrails":     enabled(r.Context(), a.Flags, FlagGuardrails),
-		"versions":       enabled(r.Context(), a.Flags, FlagVersions),
-		"flows":          enabled(r.Context(), a.Flags, FlagFlows),
+		"model_gateway":        enabled(r.Context(), a.Flags, FlagModelGateway),
+		"runtime_limits":       enabled(r.Context(), a.Flags, FlagRuntimeLimits),
+		"guardrails":           enabled(r.Context(), a.Flags, FlagGuardrails),
+		"versions":             enabled(r.Context(), a.Flags, FlagVersions),
+		"flows":                enabled(r.Context(), a.Flags, FlagFlows),
+		"client_approval":      enabled(r.Context(), a.Flags, FlagClientApproval),
+		"client_approval_send": enabled(r.Context(), a.Flags, FlagClientApproval) && a.Hermes != nil,
 	})
 }
 

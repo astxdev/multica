@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // maxPastPublishAge is how far in the past a post's time may be before the node
@@ -79,11 +80,13 @@ type plannedPost struct {
 	Platforms []string
 	At        time.Time
 	Media     []socialMedia
+	// Hash identifies the content for the client approval.
+	Hash string
 }
 
 // issueImages lists the images attached to an issue or to its comments, oldest first.
 // This is where the designer's art lands when it is pasted into the issue.
-func issueImages(ctx context.Context, tx pgx.Tx, ws, issue pgtype.UUID) ([]socialMedia, error) {
+func issueImages(ctx context.Context, tx db.DBTX, ws, issue pgtype.UUID) ([]socialMedia, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT id::text FROM attachment
 		WHERE workspace_id = $1 AND content_type LIKE 'image/%'
@@ -130,13 +133,11 @@ func planPosts(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, children []childI
 			fail("o horário de publicação já passou (%s)", block.PublishAt.Format(time.RFC3339))
 			continue
 		}
-		media, err := issueImages(ctx, tx, ws, c.ID)
+		content, err := buildContent(ctx, tx, ws, c.ID, block)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, u := range block.ImageURLs {
-			media = append(media, socialMedia{URL: u})
-		}
+		media := content.Media
 		if len(media) > maxCarouselItems {
 			fail("são %d imagens e o máximo é %d", len(media), maxCarouselItems)
 			continue
@@ -145,7 +146,7 @@ func planPosts(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, children []childI
 			fail("o Instagram precisa de imagem: anexe a arte na issue")
 			continue
 		}
-		posts = append(posts, plannedPost{Issue: c.ID, Title: c.Title, Caption: block.Caption, Platforms: platforms, At: block.PublishAt, Media: media})
+		posts = append(posts, plannedPost{Issue: c.ID, Title: c.Title, Caption: block.Caption, Platforms: platforms, At: block.PublishAt, Media: media, Hash: content.hash()})
 	}
 	return posts, problems, nil
 }
@@ -193,6 +194,18 @@ func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, run flowRun, 
 	}
 	if len(problems) > 0 {
 		return failed("corrija estes posts e tente de novo: " + strings.Join(problems, "; ")), nil
+	}
+	// Never queue without the client's approval: wait until every post has one.
+	if e.RequireClientApproval && !run.test {
+		for _, p := range posts {
+			ok, err := isApproved(ctx, tx, run.ws, p.Issue, p.Hash)
+			if err != nil {
+				return stepResult{}, err
+			}
+			if !ok {
+				return stepResult{}, nil
+			}
+		}
 	}
 	summary := make([]any, 0, len(posts))
 	queued := 0
