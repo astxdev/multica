@@ -37,6 +37,7 @@ func (a *API) mountFlows(r chi.Router) {
 		r.Delete("/flows/{id}", a.deleteFlow)
 		r.Post("/flows/{id}/publish", a.publishFlow)
 		r.Put("/flows/{id}/service", a.updateService)
+		r.Put("/flows/{id}/notifications", a.updateNotifications)
 		r.Post("/flows/{id}/service/webhook", a.rotateWebhook)
 		r.Get("/flows/{id}/runs", a.listFlowRuns)
 		r.Post("/flows/{id}/runs", a.startFlowRun)
@@ -66,13 +67,16 @@ type Flow struct {
 	Name    string          `json:"name"`
 	Draft   json.RawMessage `json:"draft"`
 	Service *FlowService    `json:"service"`
+	Notify  json.RawMessage `json:"notify"`
 }
 
 const flowSelect = `
 	SELECT f.id::text, f.name, f.draft,
 	  CASE WHEN s.flow_id IS NULL THEN NULL ELSE jsonb_build_object(
 	    'version', v.version, 'active', s.active, 'has_webhook', s.webhook_token_hash IS NOT NULL,
-	    'cron', COALESCE(s.cron, ''), 'timezone', s.timezone, 'next_run_at', s.next_run_at) END
+	    'cron', COALESCE(s.cron, ''), 'timezone', s.timezone, 'next_run_at', s.next_run_at) END,
+	  jsonb_build_object('on_success', f.notify_on_success, 'on_failure', f.notify_on_failure,
+	    'recipient_ids', to_jsonb(f.notify_recipients))
 	FROM ext_flow f
 	LEFT JOIN ext_service s ON s.flow_id = f.id
 	LEFT JOIN ext_flow_version v ON v.id = s.version_id
@@ -80,11 +84,11 @@ const flowSelect = `
 
 func scanFlow(row pgx.Row) (Flow, error) {
 	var f Flow
-	var draft, service []byte
-	if err := row.Scan(&f.ID, &f.Name, &draft, &service); err != nil {
+	var draft, service, notify []byte
+	if err := row.Scan(&f.ID, &f.Name, &draft, &service, &notify); err != nil {
 		return f, err
 	}
-	f.Draft = draft
+	f.Draft, f.Notify = draft, notify
 	if service != nil {
 		if err := json.Unmarshal(service, &f.Service); err != nil {
 			return f, err
