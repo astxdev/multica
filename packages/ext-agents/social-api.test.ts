@@ -3,7 +3,7 @@
  * @description Checks that social connection and post responses are parsed defensively.
  */
 import { describe, expect, it } from "vitest";
-import { parseConnections, parsePosts } from "./social-api";
+import { parseConnections, parseImportablePages, parsePosts } from "./social-api";
 
 describe("social api parsing", () => {
   it.each([null, {}, [{ id: 1 }], "x"])("returns empty lists for malformed %j", (payload) => {
@@ -21,5 +21,18 @@ describe("social api parsing", () => {
   it("never carries a token field through", () => {
     const [conn] = parseConnections([{ id: "c1", name: "X", token: "segredo" }]);
     expect(conn).not.toHaveProperty("token");
+  });
+});
+
+describe("parseImportablePages", () => {
+  it("fills missing fields and never keeps a token", () => {
+    const pages = parseImportablePages({ pages: [{ page_id: "P1", access_token: "secret" }] });
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).not.toHaveProperty("access_token");
+    expect(pages[0]?.can_publish).toBe(false);
+  });
+
+  it("returns nothing for a malformed answer", () => {
+    expect(parseImportablePages({ pages: "x" })).toEqual([]);
   });
 });

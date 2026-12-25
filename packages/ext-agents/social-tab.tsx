@@ -26,6 +26,7 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { extKeys } from "./keys";
 import { Empty, Section, useExtMutation } from "./shared";
+import { ImportPagesDialog } from "./social-import-dialog";
 import {
   PLATFORM_LABELS,
   POST_STATUS_LABELS,
@@ -117,6 +118,7 @@ function Connections({ wsId }: { wsId: string }) {
   const connections = useQuery({ queryKey: extKeys.socialConnections(wsId), queryFn: socialApi.connections });
   const projects = useQuery(projectListOptions(wsId)).data ?? [];
   const [dialog, setDialog] = useState<"new" | SocialConnection | null>(null);
+  const [importing, setImporting] = useState(false);
   const save = useExtMutation(
     wsId,
     async (input: { id?: string; name: string; token: string; pageId: string; projectId: string }) => {
@@ -137,7 +139,12 @@ function Connections({ wsId }: { wsId: string }) {
       <Section
         title="Conexões"
         description="Uma por cliente: a Página do Facebook e o Instagram ligado a ela. Os fluxos escolhem a conexão no nó “Publicar no Facebook/Instagram”."
-        action={<Button size="sm" onClick={() => setDialog("new")}><Plus className="size-4" /> Nova conexão</Button>}
+        action={
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setImporting(true)}>Importar páginas</Button>
+            <Button size="sm" onClick={() => setDialog("new")}><Plus className="size-4" /> Nova conexão</Button>
+          </div>
+        }
       >
         {connections.data?.length === 0 && <Empty>Nenhuma conexão ainda.</Empty>}
         {connections.data?.map((c) => (
@@ -167,6 +174,7 @@ function Connections({ wsId }: { wsId: string }) {
           </div>
         ))}
       </Section>
+      {importing && <ImportPagesDialog wsId={wsId} projects={projects} onClose={() => setImporting(false)} />}
       {dialog !== null && (
         <ConnectionDialog
           connection={dialog === "new" ? undefined : dialog}
