@@ -167,7 +167,7 @@ export function ExtHelpWidget() {
         </section>
 
         <a
-          href={`${paths.settings()}?tab=ext-flows`}
+          href={paths.settings().replace(/settings$/, "flows")}
           className="w-fit rounded-lg bg-primary px-4 py-2 text-body font-medium text-primary-foreground transition-opacity hover:opacity-90"
         >
           Abrir meus fluxos
