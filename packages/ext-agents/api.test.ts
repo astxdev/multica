@@ -20,6 +20,8 @@ describe("ext api parsing", () => {
         guardrails: false,
       versions: false,
       flows: false,
+      client_approval: false,
+      client_approval_send: false,
       });
     },
   );
@@ -31,6 +33,8 @@ describe("ext api parsing", () => {
       guardrails: false,
       versions: false,
       flows: false,
+      client_approval: false,
+      client_approval_send: false,
     });
   });
 

@@ -10,3 +10,5 @@ export { CommentInput } from "./comment-input";
 export { ReplyInput } from "./reply-input";
 export { IssueMentionCard } from "./issue-mention-card";
 export { IssueChip } from "./issue-chip";
+// FORK: sidebar slot.
+export { ExtIssueSectionContext, type ExtIssueSection } from "./ext-issue-slot";

@@ -250,6 +250,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// FORK: flow executor (RF-28). Agent steps are ordinary issues assigned to the agent.
 	startFlowEngine(pool, opts.FeatureFlags, h.IssueService, h.TaskService, h.EmailService)
 	startSocialPublisher(pool, opts.FeatureFlags, h)
+	startApprovalReminder(pool, opts.FeatureFlags)
 	// FORK: per-runtime parallelism limit (RF-06).
 	h.TaskService.ClaimGuard = (&ext.RuntimeLimiter{Flags: opts.FeatureFlags}).Check
 	h.TaskService.Metrics = opts.BusinessMetrics
@@ -962,6 +963,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	// FORK: public flow trigger, authenticated by the token in the path (RF-25).
 	r.Post("/api/ext-hooks/{token}", (&ext.API{DB: pool, Flags: opts.FeatureFlags}).Webhook)
+	// FORK: public client approval page, authenticated by the token in the path.
+	(&ext.ApprovalPage{DB: pool, Flags: opts.FeatureFlags, MediaPath: h.SocialPreviewPath, OnDecision: commentClientDecision(pool, bus)}).Mount(r)
 
 	// WebSocket
 	mc := &membershipChecker{queries: queries}
@@ -1571,7 +1574,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/api/ext-guard/check", h.Guardrails.Check)
 
 			// FORK: model catalog and runtime limits, human owners/admins only.
-			(&ext.API{DB: pool, Flags: opts.FeatureFlags, NextRun: service.ComputeNextRun}).Mount(r,
+			(&ext.API{DB: pool, Flags: opts.FeatureFlags, NextRun: service.ComputeNextRun, Hermes: ext.HermesFromEnv()}).Mount(r,
 				middleware.RequireWorkspaceRole(queries, "owner", "admin"),
 				handler.RequireHumanActor,
 			)

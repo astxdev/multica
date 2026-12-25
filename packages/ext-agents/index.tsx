@@ -23,6 +23,7 @@ import { ExtSettingsTab } from "./settings-tab";
 import { SocialTab } from "./social-tab";
 
 export { ExtHelpWidget } from "./help-widget";
+export { renderExtIssueSection } from "./approval-section";
 export { ExtAgentImportButton } from "./agent-import-dialog";
 
 /**

@@ -53,7 +53,9 @@ type TaskOutcome struct {
 
 // FlowEngine advances flow runs.
 type FlowEngine struct {
-	Pool *pgxpool.Pool
+	// RequireClientApproval holds publish_social until the client approved every post.
+	RequireClientApproval bool
+	Pool                  *pgxpool.Pool
 	// CreateIssue creates an issue assigned to the agent, which enqueues its
 	// task. Injected by the router: this package cannot import the service layer.
 	CreateIssue func(ctx context.Context, in AgentIssue) (pgtype.UUID, error)

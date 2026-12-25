@@ -31,9 +31,10 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 		return
 	}
 	engine := &ext.FlowEngine{
-		Pool:    pool,
-		NextRun: service.ComputeNextRun,
-		Go:      func(f func()) { go f() },
+		Pool:                  pool,
+		NextRun:               service.ComputeNextRun,
+		RequireClientApproval: flags.IsEnabled(context.Background(), ext.FlagClientApproval, false),
+		Go:                    func(f func()) { go f() },
 		CancelTask: func(ctx context.Context, taskID pgtype.UUID) error {
 			_, err := tasks.CancelTask(ctx, taskID)
 			return err
@@ -90,6 +91,20 @@ func startSocialPublisher(pool *pgxpool.Pool, flags *featureflag.Service, media 
 		MediaData: media.SocialMediaData,
 	}
 	go publisher.Run(context.Background())
+}
+
+// startApprovalReminder starts the worker that reminds clients of unanswered
+// approval links. It needs the flag and the Hermes variables.
+func startApprovalReminder(pool *pgxpool.Pool, flags *featureflag.Service) {
+	if pool == nil || flags == nil || !flags.IsEnabled(context.Background(), ext.FlagClientApproval, false) {
+		return
+	}
+	hermes := ext.HermesFromEnv()
+	if hermes == nil {
+		slog.Info("client approval: WhatsApp sending disabled", "reason", "EXT_HERMES_WEBHOOK_URL, EXT_HERMES_WEBHOOK_SECRET or MULTICA_APP_URL not set")
+		return
+	}
+	go (&ext.ApprovalReminder{DB: pool, Hermes: hermes}).Run(context.Background())
 }
 
 // commentAndMention posts the flow's comment on an issue and wakes the
@@ -151,4 +166,52 @@ func commentAndMention(ctx context.Context, pool *pgxpool.Pool, tasks *service.T
 		return err
 	}
 	return nil
+}
+
+// commentClientDecision writes the client's answer on the post issue. It does
+// not wake any agent: the client's text is information for the team, never an
+// instruction.
+func commentClientDecision(pool *pgxpool.Pool, bus *events.Bus) func(context.Context, ext.ClientDecision) error {
+	return func(ctx context.Context, d ext.ClientDecision) error {
+		content := "✅ Cliente aprovou o post (" + d.ContactName + ")."
+		if !d.Approved {
+			content = "✏️ Cliente pediu ajuste (" + d.ContactName + "):\n\n> " + strings.ReplaceAll(d.Feedback, "\n", "\n> ")
+		}
+		queries := db.New(pool)
+		issue, err := queries.GetIssue(ctx, d.IssueID)
+		if err != nil {
+			return err
+		}
+		comment, err := queries.CreateComment(ctx, db.CreateCommentParams{
+			IssueID:     d.IssueID,
+			WorkspaceID: d.WorkspaceID,
+			AuthorType:  "member",
+			AuthorID:    d.RequestedBy,
+			Content:     content,
+			Type:        "comment",
+		})
+		if err != nil {
+			return err
+		}
+		bus.Publish(events.Event{
+			Type:        protocol.EventCommentCreated,
+			WorkspaceID: util.UUIDToString(d.WorkspaceID),
+			ActorType:   "member",
+			ActorID:     util.UUIDToString(d.RequestedBy),
+			Payload: map[string]any{
+				"comment": map[string]any{
+					"id":          util.UUIDToString(comment.ID),
+					"issue_id":    util.UUIDToString(comment.IssueID),
+					"author_type": comment.AuthorType,
+					"author_id":   util.UUIDToString(comment.AuthorID),
+					"content":     comment.Content,
+					"type":        comment.Type,
+					"created_at":  comment.CreatedAt.Time.Format("2006-01-02T15:04:05Z"),
+				},
+				"issue_title":  issue.Title,
+				"issue_status": issue.Status,
+			},
+		})
+		return nil
+	}
 }
