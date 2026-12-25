@@ -15,7 +15,7 @@ Antes, confira:
 Para cada post deste projeto, NÃO envie pela ingestão. Entregue na própria issue:
 
 1. Um post por issue. Se o trabalho pedir vários posts, crie uma sub-issue da sua issue para cada um (`multica issue create --parent <id-da-sua-issue>`).
-2. Gere a arte como PNG (1080x1350 no feed, 1080x1920 em stories). No Figma, exporte o frame. Carrossel: um PNG por página, na ordem.
+2. Gere a arte como PNG ou JPEG em 1080x1350 (o Instagram aceita de 4:5 a 1.91:1; stories e reels não são publicados pelo fluxo). No Figma, exporte o frame em 1x. Carrossel: uma imagem por página, na ordem. O servidor converte PNG para JPEG na publicação.
 3. Anexe os PNGs em UM comentário na issue do post, todos juntos:
    `multica issue comment add <id> --content-file entrega.md --attachment 01.png --attachment 02.png`
    Numa revisão, anexe TODOS os PNGs de novo em um comentário novo: só as imagens do último comentário com imagem valem.
