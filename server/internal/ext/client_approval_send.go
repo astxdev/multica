@@ -110,7 +110,10 @@ func approvalMessage(name, link string) string {
 		"\n\nPara aprovar ou pedir ajuste, use o link. Respostas por aqui não contam como aprovação."
 }
 
-func reminderMessage(name string) string {
+func reminderMessage(name string, batch bool) string {
+	if batch {
+		return greeting(name) + " Lembrando: ainda há posts aguardando aprovação no link que enviamos acima."
+	}
 	return greeting(name) + " Lembrando: seu post ainda aguarda aprovação no link que enviamos acima."
 }
 
@@ -170,7 +173,7 @@ func (m *ApprovalReminder) Tick(ctx context.Context) error {
 			WHERE status = 'pending' AND reminded_at IS NULL AND sent_at <= $2 AND expires_at > $1
 			ORDER BY sent_at, id LIMIT $3 FOR UPDATE SKIP LOCKED
 		)
-		RETURNING id, workspace_id, issue_id, contact_name, contact_phone, content_hash`,
+		RETURNING id, workspace_id, issue_id, contact_name, contact_phone, content_hash, COALESCE(batch_hash, '')`,
 		now, now.Add(-reminderAfter), reminderBatch)
 	if err != nil {
 		return fmt.Errorf("claim reminders: %w", err)
@@ -178,13 +181,25 @@ func (m *ApprovalReminder) Tick(ctx context.Context) error {
 	type due struct {
 		ID, Workspace, Issue pgtype.UUID
 		Name, Phone, Hash    string
+		Batch                string
 	}
 	links, err := pgx.CollectRows(rows, pgx.RowToStructByPos[due])
 	if err != nil {
 		return fmt.Errorf("read reminders: %w", err)
 	}
+	reminded := map[string]bool{}
 	for _, l := range links {
-		if err := m.remind(ctx, l.ID, l.Workspace, l.Issue, l.Name, l.Phone, l.Hash); err != nil {
+		if l.Batch != "" {
+			if reminded[l.Batch] {
+				continue
+			}
+			reminded[l.Batch] = true
+			// The other posts of the link are covered by this message.
+			if _, err := m.DB.Exec(ctx, `UPDATE ext_client_approval SET reminded_at = $2 WHERE batch_hash = $1 AND reminded_at IS NULL`, l.Batch, now); err != nil {
+				return fmt.Errorf("claim batch reminder: %w", err)
+			}
+		}
+		if err := m.remind(ctx, l.ID, l.Workspace, l.Issue, l.Name, l.Phone, l.Hash, l.Batch); err != nil {
 			slog.Warn("client approval: reminder not sent", "approval_id", util.UUIDToString(l.ID), "error", err)
 			if _, dbErr := m.DB.Exec(ctx, `UPDATE ext_client_approval SET send_error = $2 WHERE id = $1`, l.ID, "lembrete não enviado: "+err.Error()); dbErr != nil {
 				return fmt.Errorf("save reminder error: %w", dbErr)
@@ -194,7 +209,7 @@ func (m *ApprovalReminder) Tick(ctx context.Context) error {
 	return nil
 }
 
-func (m *ApprovalReminder) remind(ctx context.Context, id, ws, issue pgtype.UUID, name, phone, hash string) error {
+func (m *ApprovalReminder) remind(ctx context.Context, id, ws, issue pgtype.UUID, name, phone, hash, batch string) error {
 	var status string
 	if err := m.DB.QueryRow(ctx, `SELECT status FROM issue WHERE id = $1 AND workspace_id = $2`, issue, ws).Scan(&status); err != nil {
 		return errors.New("a issue não foi encontrada")
@@ -210,5 +225,11 @@ func (m *ApprovalReminder) remind(ctx context.Context, id, ws, issue pgtype.UUID
 	if current != hash {
 		return errors.New("o post mudou")
 	}
-	return m.Hermes.Send(ctx, "reminder-"+util.UUIDToString(id), phone, reminderMessage(name))
+	// Hermes drops a repeated message id, so a link split between two servers
+	// still reminds once.
+	messageID := "reminder-" + util.UUIDToString(id)
+	if len(batch) >= 32 {
+		messageID = "reminder-batch-" + batch[:32]
+	}
+	return m.Hermes.Send(ctx, messageID, phone, reminderMessage(name, batch != ""))
 }

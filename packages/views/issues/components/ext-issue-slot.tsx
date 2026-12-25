@@ -4,6 +4,6 @@
 // depending on the fork's UI package.
 import { createContext, type ReactNode } from "react";
 
-export type ExtIssueSection = (issue: { id: string; description: string }) => ReactNode;
+export type ExtIssueSection = (issue: { id: string; description: string; status: string }) => ReactNode;
 
 export const ExtIssueSectionContext = createContext<ExtIssueSection | null>(null);

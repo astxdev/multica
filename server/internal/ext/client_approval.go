@@ -115,6 +115,8 @@ func (a *API) mountClientApprovals(r chi.Router) {
 		r.Use(a.requireFlag(FlagClientApproval))
 		r.Get("/client-approvals", a.listClientApprovals)
 		r.Post("/client-approvals", a.createClientApproval)
+		r.Get("/client-approvals/candidates", a.listApprovalCandidates)
+		r.Post("/client-approvals/batch", a.createApprovalBatch)
 		r.Delete("/client-approvals/{id}", a.cancelClientApproval)
 	})
 }
@@ -218,25 +220,13 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := a.DB.Query(ctx, `SELECT COALESCE(resource_ref->>'name', ''), COALESCE(resource_ref->>'phone', '')
-		FROM project_resource
-		WHERE workspace_id = $1 AND project_id = $2 AND resource_type = 'contact' AND ($3::uuid IS NULL OR id = $3)
-		LIMIT 2`, ws, project, contact)
+	name, phone, reason, err := a.approvalContact(ctx, ws, project, contact)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to load contacts")
 		return
 	}
-	type person struct{ Name, Phone string }
-	people, err := pgx.CollectRows(rows, pgx.RowToStructByPos[person])
-	switch {
-	case err != nil:
-		respondError(w, http.StatusInternalServerError, "failed to load contacts")
-		return
-	case len(people) == 0:
-		respondError(w, http.StatusUnprocessableEntity, "cadastre o contato do cliente no projeto")
-		return
-	case len(people) > 1:
-		respondError(w, http.StatusUnprocessableEntity, "o projeto tem mais de um contato: deixe só o de quem aprova")
+	if reason != "" {
+		respondError(w, http.StatusUnprocessableEntity, reason)
 		return
 	}
 
@@ -255,7 +245,7 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO ext_client_approval (workspace_id, issue_id, project_id, contact_name, contact_phone, token_hash, content_hash, expires_at, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING `+clientApprovalColumns,
-		ws, issue, project, people[0].Name, people[0].Phone, tokenHash(token), content.hash(), time.Now().Add(clientApprovalTTL), user))
+		ws, issue, project, name, phone, tokenHash(token), content.hash(), time.Now().Add(clientApprovalTTL), user))
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to save the link")
 		return
@@ -266,6 +256,29 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 		a.sendClientApproval(ctx, &created)
 	}
 	respond(w, http.StatusCreated, created)
+}
+
+// approvalContact is the person of the project who approves, or why there is
+// none, in pt-BR.
+func (a *API) approvalContact(ctx context.Context, ws, project, contact pgtype.UUID) (name, phone, reason string, err error) {
+	rows, err := a.DB.Query(ctx, `SELECT COALESCE(resource_ref->>'name', ''), COALESCE(resource_ref->>'phone', '')
+		FROM project_resource
+		WHERE workspace_id = $1 AND project_id = $2 AND resource_type = 'contact' AND ($3::uuid IS NULL OR id = $3)
+		LIMIT 2`, ws, project, contact)
+	if err != nil {
+		return "", "", "", err
+	}
+	type person struct{ Name, Phone string }
+	people, err := pgx.CollectRows(rows, pgx.RowToStructByPos[person])
+	switch {
+	case err != nil:
+		return "", "", "", err
+	case len(people) == 0:
+		return "", "", "cadastre o contato do cliente no projeto", nil
+	case len(people) > 1:
+		return "", "", "o projeto tem mais de um contato: deixe só o de quem aprova", nil
+	}
+	return people[0].Name, people[0].Phone, "", nil
 }
 
 // sendClientApproval delivers a new link and records the outcome. The link
