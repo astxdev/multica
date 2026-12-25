@@ -350,7 +350,13 @@ export const flowsApi = {
     return parsed.data.path;
   },
   runs: async (id: string) => parseFlowRuns(await api.extRequest(`/flows/${id}/runs`)),
-  start: (id: string, input: unknown) => send(`/flows/${id}/runs`, "POST", input),
+  /** @returns The id of the started run, or "" when the server does not say. */
+  start: async (id: string, input: unknown): Promise<string> => {
+    const parsed = z.object({ id: z.string() }).safeParse(
+      await api.extRequest(`/flows/${id}/runs`, { method: "POST", body: input }),
+    );
+    return parsed.success ? parsed.data.id : "";
+  },
   run: async (runId: string) => parseFlowRun(await api.extRequest(`/flow-runs/${runId}`)),
   /**
    * Starts a step-by-step test of the graph as it is in the editor.
@@ -372,6 +378,9 @@ export const flowsApi = {
   /** `nodeId` says which approval is answered when more than one is pending. */
   decide: (runId: string, approve: boolean, nodeId: string) =>
     send(`/flow-runs/${runId}/decision`, "POST", { approve, node_id: nodeId }),
-  retry: (runId: string) => send(`/flow-runs/${runId}/retry`, "POST"),
+  /** With `nodeId`, also reruns a node that completed, and everything after it. */
+  retry: (runId: string, nodeId?: string) =>
+    send(`/flow-runs/${runId}/retry`, "POST", nodeId ? { node_id: nodeId } : undefined),
+  stopNode: (runId: string, nodeId: string) => send(`/flow-runs/${runId}/stop`, "POST", { node_id: nodeId }),
   cancel: (runId: string) => send(`/flow-runs/${runId}/cancel`, "POST"),
 };

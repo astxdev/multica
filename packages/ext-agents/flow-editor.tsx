@@ -55,6 +55,7 @@ import { ApprovalButtons, NodeTestDetails, StartTestDialog, TestBar } from "./fl
 import { DRAG_TYPE, GROUP_TONE, nodeKind } from "./flow-catalog";
 import { CAN_FAIL, RunStatusContext, StepNodeView, TestRunContext, type StepNode, type TestControls } from "./flow-node";
 import { FlowPalette } from "./flow-palette";
+import { NodeRunButtons, RerunDialog, RunControlsContext, type RunControls } from "./flow-run-controls";
 
 const SOCIAL_NODE_HELP =
   'Depois da aprovação, cada sub-issue não cancelada do passo vira um post. A descrição de cada uma precisa ter um bloco ```json com "legenda" e "publicar_em" (ex.: 2026-12-22T09:00:00-03:00); as imagens são as anexadas à issue. "plataformas" é opcional (["facebook", "instagram"]). No teste passo a passo nada é publicado.';
@@ -426,7 +427,7 @@ function NodePanel(props: {
   );
 }
 
-function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
+function RunPanel(props: { wsId: string; run: FlowRunDetail; triggerId: string | undefined }) {
   const { run } = props;
   const decide = useExtMutation(props.wsId, (input: { approve: boolean; nodeId: string; runId: string }) =>
     flowsApi.decide(input.runId, input.approve, input.nodeId),
@@ -441,7 +442,7 @@ function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
       <div className="flex flex-wrap gap-2">
         <ApprovalButtons run={run} busy={decide.isPending} onDecide={(approve, nodeId, runId) => decide.mutate({ approve, nodeId, runId })} />
         {run.status === "failed" && (
-          <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Tentar de novo</Button>
+          <Button size="sm" title="Usa a versão publicada do fluxo" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Tentar de novo</Button>
         )}
         {(run.status === "running" || run.status === "waiting_approval") && (
           <Button size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>Cancelar</Button>
@@ -460,6 +461,7 @@ function RunPanel(props: { wsId: string; run: FlowRunDetail }) {
             {node.error && <p className="text-destructive">{node.error}</p>}
             <IterationList wsId={props.wsId} items={node.iterations} />
           </div>
+          <NodeRunButtons nodeId={node.node_id} isTrigger={node.node_id === props.triggerId} />
         </details>
       ))}
     </div>
@@ -471,6 +473,7 @@ function TriggersPanel(props: {
   detail: FlowDetail;
   input: string;
   onInputChange: (value: string) => void;
+  onStarted: (runId: string) => void;
 }) {
   const { flow } = props.detail;
   const [cron, setCron] = useState(flow.service?.cron ?? "");
@@ -480,7 +483,11 @@ function TriggersPanel(props: {
   const save = useExtMutation(props.wsId, () =>
     flowsApi.service(flow.id, { active, cron, timezone: flow.service?.timezone || "America/Sao_Paulo" }),
   );
-  const start = useExtMutation(props.wsId, (value: unknown) => flowsApi.start(flow.id, value));
+  const start = useExtMutation(props.wsId, async (value: unknown) => {
+    const id = await flowsApi.start(flow.id, value);
+    toast.success("Execução iniciada");
+    props.onStarted(id);
+  });
   const webhook = useExtMutation(props.wsId, async () => {
     setWebhookUrl(window.location.origin + (await flowsApi.webhook(flow.id)));
   });
@@ -501,7 +508,7 @@ function TriggersPanel(props: {
   }
   const run = () => {
     try {
-      start.mutate(JSON.parse(input), { onSuccess: () => toast.success("Execução iniciada") });
+      start.mutate(JSON.parse(input));
     } catch {
       toast.error("A entrada não é um JSON válido");
     }
@@ -714,6 +721,15 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   const testControls: TestControls | null = testRun
     ? { run: testRun, busy: testBusy, step: () => stepTest.mutate(false), rerun: (id) => rerunTest.mutate(id) }
     : null;
+  const stopNode = useExtMutation(wsId, (nodeId: string) => flowsApi.stopNode(runId, nodeId));
+  const rerunNode = useExtMutation(wsId, async (nodeId: string) => {
+    await flowsApi.retry(runId, nodeId);
+    setRerunId("");
+  });
+  const [rerunId, setRerunId] = useState("");
+  const runControls: RunControls | null = run.data
+    ? { run: run.data, busy: stopNode.isPending || rerunNode.isPending, stop: (id) => stopNode.mutate(id), rerun: setRerunId }
+    : null;
   const selectedRecord = selected ? run.data?.nodes.find((n) => n.node_id === selected.id) : undefined;
   const statuses = useMemo(
     () => Object.fromEntries((run.data?.nodes ?? []).map((n) => [n.node_id, n.status])),
@@ -721,6 +737,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
   );
 
   return (
+    <RunControlsContext.Provider value={runControls}>
     <div className="fixed inset-0 z-50 flex flex-col bg-background">
       <header className="flex flex-wrap items-center gap-2 border-b border-surface-border p-3">
         <Button size="sm" variant="outline" onClick={props.onClose}>Voltar</Button>
@@ -806,7 +823,17 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
               <TabsTrigger value="runs">Execuções</TabsTrigger>
             </TabsList>
             <TabsContent value="triggers" keepMounted className="pt-2">
-              <TriggersPanel wsId={wsId} detail={detail} input={testInput} onInputChange={setTestInput} />
+              <TriggersPanel
+                wsId={wsId}
+                detail={detail}
+                input={testInput}
+                onInputChange={setTestInput}
+                onStarted={(id) => {
+                  setRunId(id);
+                  deselect();
+                  setTab("runs");
+                }}
+              />
             </TabsContent>
             {flow.notify && (
               <TabsContent value="notify" keepMounted className="pt-2">
@@ -827,13 +854,15 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
                   </button>
                 ))}
               </div>
-              {run.data && <RunPanel wsId={wsId} run={run.data} />}
+              {run.data && <RunPanel wsId={wsId} run={run.data} triggerId={triggerId} />}
             </TabsContent>
           </Tabs>
         </aside>
       </div>
       <StartTestDialog open={confirmTest} busy={startTest.isPending} onCancel={() => setConfirmTest(false)} onConfirm={beginTest} />
+      <RerunDialog nodeId={rerunId} busy={rerunNode.isPending} onCancel={() => setRerunId("")} onConfirm={() => rerunNode.mutate(rerunId)} />
     </div>
+    </RunControlsContext.Provider>
   );
 }
 
