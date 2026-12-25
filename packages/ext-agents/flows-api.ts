@@ -31,6 +31,12 @@ const graphSchema = z.object({
     .transform((v) => v ?? []),
 });
 
+const notifySchema = z.object({
+  on_success: z.boolean().default(false),
+  on_failure: z.boolean().default(false),
+  recipient_ids: z.array(z.string()).nullable().default([]).transform((v) => v ?? []),
+});
+
 const flowSchema = z.object({
   id: z.string(),
   name: z.string().default(""),
@@ -45,6 +51,8 @@ const flowSchema = z.object({
     })
     .nullable()
     .default(null),
+  // Absent on servers without e-mail notifications: the section is then hidden.
+  notify: notifySchema.optional().catch(undefined),
 });
 
 const contractSchema = z.record(z.string(), z.unknown()).nullable().default(null);
@@ -108,6 +116,7 @@ const runDetailSchema = z.object({
 export type FlowGraph = z.output<typeof graphSchema>;
 export type FlowNode = FlowGraph["nodes"][number];
 export type Flow = z.output<typeof flowSchema>;
+export type FlowNotify = z.output<typeof notifySchema>;
 export type FlowDetail = z.output<typeof flowDetailSchema>;
 export type FlowAgent = FlowDetail["agents"][number];
 export type FlowRunSummary = z.output<typeof runSummarySchema>;
@@ -328,6 +337,7 @@ export const flowsApi = {
     }
     return id;
   },
+  notifications: (id: string, input: FlowNotify) => send(`/flows/${id}/notifications`, "PUT", input),
   publish: (id: string) => send(`/flows/${id}/publish`, "POST"),
   service: (id: string, input: { active: boolean; cron: string; timezone: string }) =>
     send(`/flows/${id}/service`, "PUT", input),

@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -24,7 +26,7 @@ import (
 
 // startFlowEngine starts the flow executor for the lifetime of the process.
 // It does nothing while the ext_flows flag is off.
-func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *service.IssueService, tasks *service.TaskService) {
+func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *service.IssueService, tasks *service.TaskService, mail *service.EmailService) {
 	if pool == nil || flags == nil || issues == nil || tasks == nil || !flags.IsEnabled(context.Background(), ext.FlagFlows, false) {
 		return
 	}
@@ -62,6 +64,10 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 		},
 	}
 	go engine.Run(context.Background())
+	if mail != nil {
+		notifier := &ext.FlowNotifier{Pool: pool, Send: mail.SendHTML, AppURL: strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))}
+		go notifier.Run(context.Background())
+	}
 }
 
 // startSocialPublisher starts the worker that sends queued posts to Facebook and

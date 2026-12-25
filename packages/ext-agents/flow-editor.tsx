@@ -51,6 +51,7 @@ import { socialApi, type SocialConnection } from "./social-api";
 import { availableVariables, referenceProblems, type FlowSamples, type FlowVariable } from "./flow-variables";
 import { VariableField } from "./variable-field";
 import { IterationList, STATUS_LABELS } from "./flow-iterations";
+import { FlowNotifications } from "./flow-notifications";
 import { ApprovalButtons, NodeTestDetails, NodeTestResult, StartTestDialog, TestBar, activeNodes } from "./flow-test-run";
 
 type StepData = { step: FlowNode };
@@ -850,6 +851,7 @@ function Canvas(props: { wsId: string; detail: FlowDetail; onClose: () => void }
           ) : (
             <>
               <TriggersPanel wsId={wsId} detail={detail} input={testInput} onInputChange={setTestInput} />
+              {flow.notify && <FlowNotifications wsId={wsId} flowId={flow.id} notify={flow.notify} />}
               <div className="space-y-2">
                 <p className="text-body font-semibold">Execuções</p>
                 {runs.data?.length === 0 && <p className={LABEL}>Nenhuma execução ainda.</p>}
