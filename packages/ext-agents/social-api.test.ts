@@ -3,7 +3,7 @@
  * @description Checks that social connection and post responses are parsed defensively.
  */
 import { describe, expect, it } from "vitest";
-import { parseConnections, parseImportablePages, parsePosts } from "./social-api";
+import { parseConnections, parseImportablePages, parsePosts, parseSavedAccount } from "./social-api";
 
 describe("social api parsing", () => {
   it.each([null, {}, [{ id: 1 }], "x"])("returns empty lists for malformed %j", (payload) => {
@@ -34,5 +34,12 @@ describe("parseImportablePages", () => {
 
   it("returns nothing for a malformed answer", () => {
     expect(parseImportablePages({ pages: "x" })).toEqual([]);
+  });
+});
+
+describe("parseSavedAccount", () => {
+  it("never keeps a token and treats a malformed answer as not saved", () => {
+    expect(parseSavedAccount({ saved: true, token: "secret" })).not.toHaveProperty("token");
+    expect(parseSavedAccount("x")).toEqual({ saved: false, expires_at: "" });
   });
 });

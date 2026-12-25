@@ -56,7 +56,7 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - Arte do post: imagens do último comentário de agente que tenha imagens, ou as anexadas na própria issue depois dele. Imagens em comentários de pessoas não entram.
 - Uma conta social pode ser ligada a um projeto; o nó de publicar recusa posts de outro projeto.
 - Instruções para os agentes: `deploy/ext/agente-social.md`.
-- **Importar páginas** (`social_import.go`, `social-import-dialog.tsx`): um token de usuário estendido ou de usuário do sistema cria uma conexão por Página; só o token de cada Página é guardado.
+- **Importar páginas** (`social_import.go`, `social-import-dialog.tsx`): um token de usuário estendido ou de usuário do sistema cria uma conexão por Página; só o token de cada Página é guardado, a menos que a pessoa marque para salvar o da conta (`ext_social_account`, `social_account.go`): cifrado, um por workspace, nunca devolvido pela API.
 - O Instagram só aceita JPEG: a Meta busca a arte em `/api/ext-media/{id}.jpg` (rota em `router.go`), que converte na entrega.
 
 ## Ligar sem o LiteLLM

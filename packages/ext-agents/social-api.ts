@@ -50,10 +50,14 @@ const importablePagesSchema = z.object({
   ),
 });
 
+const savedAccountSchema = z.object({ saved: z.boolean().default(false), expires_at: z.string().default("") });
+
 const importResultSchema = z.object({ created: z.number().default(0), updated: z.number().default(0) });
 
 export type SocialConnection = z.output<typeof connectionSchema>;
 export type ImportablePage = z.output<typeof importablePagesSchema>["pages"][number];
+/** The Meta token the workspace kept; the token itself is never read back. */
+export type SavedAccount = z.output<typeof savedAccountSchema>;
 export type SocialPost = z.output<typeof postSchema>;
 
 /** @param data - Raw JSON. @returns Connections, empty when malformed. */
@@ -75,6 +79,13 @@ export function parseImportablePages(data: unknown): ImportablePage[] {
   return parseWithFallback<{ pages: ImportablePage[] }>(data, importablePagesSchema, { pages: [] }, {
     endpoint: "POST /api/ext/social/pages",
   }).pages;
+}
+
+/** @param data - Raw JSON. @returns Whether a token is kept, "not kept" when malformed. */
+export function parseSavedAccount(data: unknown): SavedAccount {
+  return parseWithFallback<SavedAccount>(data, savedAccountSchema, { saved: false, expires_at: "" }, {
+    endpoint: "GET /api/ext/social/account",
+  });
 }
 
 export const POST_STATUS_LABELS: Record<string, string> = {
@@ -100,9 +111,13 @@ export const socialApi = {
   updateConnection: async (id: string, input: { name: string; token?: string; project_id?: string }): Promise<void> => {
     await api.extRequest(`/social/connections/${id}`, { method: "PUT", body: input });
   },
-  /** Lists what a Meta token reaches; nothing is saved. */
-  importablePages: async (token: string) =>
-    parseImportablePages(await api.extRequest("/social/pages", { method: "POST", body: { token } })),
+  savedAccount: async () => parseSavedAccount(await api.extRequest("/social/account")),
+  forgetAccount: async (): Promise<void> => {
+    await api.extRequest("/social/account", { method: "DELETE" });
+  },
+  /** Lists what a Meta token reaches. An empty token uses the saved one; `remember` keeps a pasted one. */
+  importablePages: async (token: string, remember: boolean) =>
+    parseImportablePages(await api.extRequest("/social/pages", { method: "POST", body: { token, remember } })),
   importPages: async (token: string, items: { page_id: string; project_id: string }[]) =>
     parseWithFallback(
       await api.extRequest("/social/import", { method: "POST", body: { token, items } }),

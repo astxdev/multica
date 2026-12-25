@@ -103,8 +103,11 @@ func (m *Meta) TokenExpiry(ctx context.Context, token string) (at time.Time, kno
 }
 
 type importInput struct {
+	// Token is empty to use the one the workspace kept.
 	Token string `json:"token"`
-	Items []struct {
+	// Remember keeps a pasted token for next time.
+	Remember bool `json:"remember"`
+	Items    []struct {
 		PageID string `json:"page_id"`
 		// ProjectID ties the connection to one client; "" leaves it for any.
 		ProjectID string `json:"project_id"`
@@ -124,17 +127,27 @@ type ImportablePage struct {
 
 // accountPages reads the request and the Pages its token reaches. ok is false
 // after an error answer.
-func (a *API) accountPages(w http.ResponseWriter, r *http.Request) (in importInput, pages []AccountPage, ok bool) {
+func (a *API) accountPages(w http.ResponseWriter, r *http.Request, ws pgtype.UUID) (in importInput, pages []AccountPage, ok bool) {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid body")
 		return in, nil, false
 	}
-	if in.Token = strings.TrimSpace(in.Token); in.Token == "" {
-		respondError(w, http.StatusBadRequest, "informe o token")
-		return in, nil, false
+	in.Token = strings.TrimSpace(in.Token)
+	pasted := in.Token != ""
+	if !pasted {
+		saved, err := a.savedToken(r.Context(), ws)
+		if err != nil {
+			respondError(w, http.StatusUnprocessableEntity, "não foi possível abrir o token salvo: cole o token de novo")
+			return in, nil, false
+		}
+		if in.Token = saved; saved == "" {
+			respondError(w, http.StatusBadRequest, "informe o token")
+			return in, nil, false
+		}
 	}
 	meta := a.meta()
-	if at, known := meta.TokenExpiry(r.Context(), in.Token); known && !at.IsZero() && at.Sub(meta.now()) < minImportTokenLife {
+	expiresAt, known := meta.TokenExpiry(r.Context(), in.Token)
+	if known && !expiresAt.IsZero() && expiresAt.Sub(meta.now()) < minImportTokenLife {
 		respondError(w, http.StatusUnprocessableEntity, "este token vale só por algumas horas e as conexões parariam junto. No Depurador de token da Meta, use “Estender token de acesso” e cole o token novo.")
 		return in, nil, false
 	}
@@ -142,6 +155,17 @@ func (a *API) accountPages(w http.ResponseWriter, r *http.Request) (in importInp
 	if err != nil {
 		metaProblem(w, err)
 		return in, nil, false
+	}
+	// Only a token Meta just accepted is worth keeping.
+	if pasted && in.Remember {
+		user, ok := userID(w, r)
+		if !ok {
+			return in, nil, false
+		}
+		if err := a.keepToken(r.Context(), ws, user, in.Token, expiresAt); err != nil {
+			respondError(w, http.StatusServiceUnavailable, "não foi possível salvar o token: "+err.Error())
+			return in, nil, false
+		}
 	}
 	return in, pages, true
 }
@@ -152,7 +176,7 @@ func (a *API) listImportablePages(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, pages, ok := a.accountPages(w, r)
+	_, pages, ok := a.accountPages(w, r, ws)
 	if !ok {
 		return
 	}
@@ -206,7 +230,7 @@ func (a *API) importPages(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	in, pages, ok := a.accountPages(w, r)
+	in, pages, ok := a.accountPages(w, r, ws)
 	if !ok {
 		return
 	}
