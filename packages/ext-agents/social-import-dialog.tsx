@@ -2,13 +2,14 @@
  * @file social-import-dialog.tsx
  * @description Dialog that connects many Facebook Pages at once from one Meta token.
  *
- * Responsibility: paste the token, pick Pages and their projects, import. The token
- * stays in this component's state and is discarded when the dialog closes. Copy is pt-BR.
+ * Responsibility: use the saved token or paste one, pick Pages and their projects, import.
+ * A pasted token lives in this component's state; the server keeps it only when asked. Copy is pt-BR.
  * Layer: web (fork package)
  */
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
@@ -22,6 +23,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
+import { extKeys } from "./keys";
 import { useExtMutation } from "./shared";
 import { socialApi, type ImportablePage } from "./social-api";
 
@@ -42,17 +44,26 @@ export function ImportPagesDialog(props: {
   const [pages, setPages] = useState<ImportablePage[] | null>(null);
   const [selection, setSelection] = useState<Selection>({});
   const [search, setSearch] = useState("");
+  const [remember, setRemember] = useState(true);
+  const [replacing, setReplacing] = useState(false);
+  const account = useQuery({ queryKey: extKeys.socialAccount(props.wsId), queryFn: socialApi.savedAccount });
+  const useSaved = account.data?.saved === true && !replacing;
 
   const load = useExtMutation(props.wsId, async () => {
-    const found = await socialApi.importablePages(token.trim());
+    const found = await socialApi.importablePages(useSaved ? "" : token.trim(), remember);
     setPages(found);
     setSelection({});
   });
   const save = useExtMutation(props.wsId, async () => {
     const items = Object.entries(selection).map(([page_id, project_id]) => ({ page_id, project_id }));
-    const result = await socialApi.importPages(token.trim(), items);
+    const result = await socialApi.importPages(useSaved ? "" : token.trim(), items);
     toast.success(`${result.created} conexão(ões) criada(s), ${result.updated} atualizada(s)`);
     props.onClose();
+  });
+
+  const forget = useExtMutation(props.wsId, async () => {
+    await socialApi.forgetAccount();
+    toast.success("Token esquecido");
   });
 
   const submit = (event: FormEvent) => {
@@ -79,21 +90,48 @@ export function ImportPagesDialog(props: {
           <DialogHeader>
             <DialogTitle>Importar páginas</DialogTitle>
             <DialogDescription>
-              Cole um token de usuário estendido (ou de usuário do sistema) da Meta. Ele só é usado para
-              listar e importar: o que fica guardado, criptografado, é o token de cada Página.
+              Use um token de usuário estendido (ou de usuário do sistema) da Meta. Cada Página importada
+              guarda o próprio token, criptografado.
             </DialogDescription>
           </DialogHeader>
-          {pages === null ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="ext-social-user-token">Token da Meta</Label>
-              <Input
-                id="ext-social-user-token"
-                type="password"
-                autoComplete="off"
-                required
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-              />
+          {pages === null && useSaved ? (
+            <div className="space-y-2 rounded-md border p-3">
+              <p className="text-body">
+                Há um token salvo
+                {account.data?.expires_at
+                  ? `, válido até ${new Date(account.data.expires_at).toLocaleDateString("pt-BR")}.`
+                  : ", sem vencimento informado."}
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => setReplacing(true)}>Trocar token</Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={forget.isPending}
+                  onClick={() => window.confirm("Esquecer o token salvo?") && forget.mutate(undefined)}
+                >
+                  Esquecer token
+                </Button>
+              </div>
+            </div>
+          ) : pages === null ? (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="ext-social-user-token">Token da Meta</Label>
+                <Input
+                  id="ext-social-user-token"
+                  type="password"
+                  autoComplete="off"
+                  required
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                />
+              </div>
+              <label className="flex items-start gap-2 text-caption text-muted-foreground">
+                <Checkbox checked={remember} onCheckedChange={(value) => setRemember(value === true)} />
+                Salvar este token (criptografado) para as próximas vezes. Ele alcança todas as Páginas do seu login.
+              </label>
             </div>
           ) : (
             <>

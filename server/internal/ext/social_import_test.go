@@ -51,7 +51,7 @@ func TestImportPagesAPI(t *testing.T) {
 	t.Setenv("FF_EXT_FLOWS", "true")
 	t.Setenv(secretsKeyEnv, testKey)
 	t.Cleanup(func() {
-		for _, table := range []string{"ext_social_connection", "project"} {
+		for _, table := range []string{"ext_social_connection", "ext_social_account", "project"} {
 			_, _ = h.pool.Exec(ctx, "DELETE FROM "+table+" WHERE workspace_id = $1", h.ws)
 		}
 	})
@@ -68,11 +68,12 @@ func TestImportPagesAPI(t *testing.T) {
 		})
 	})
 	api.mountSocial(router)
-	call := func(path, body string) (int, string) {
+	request := func(method, path, body string) (int, string) {
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
 		return rec.Code, rec.Body.String()
 	}
+	call := func(path, body string) (int, string) { return request(http.MethodPost, path, body) }
 	list := `{"token":"user-token"}`
 	pick := `{"token":"user-token","items":[{"page_id":"P1","project_id":"` + project.String() + `"}]}`
 
@@ -109,5 +110,30 @@ func TestImportPagesAPI(t *testing.T) {
 	}
 	if code, body := call("/social/pages", list); code != http.StatusOK || !strings.Contains(body, `"connected":true`) {
 		t.Fatalf("list after import: %d %s", code, body)
+	}
+
+	// Nothing is kept unless asked.
+	if code, _ := call("/social/pages", `{}`); code != http.StatusBadRequest {
+		t.Fatalf("no token pasted or saved: got %d", code)
+	}
+	expiresAt = time.Now().Add(60 * 24 * time.Hour).Unix()
+	if code, body := call("/social/pages", `{"token":"user-token","remember":true}`); code != http.StatusOK {
+		t.Fatalf("remember: %d %s", code, body)
+	}
+	if code, body := request(http.MethodGet, "/social/account", ""); code != http.StatusOK || !strings.Contains(body, `"saved":true`) || !strings.Contains(body, `"expires_at":"2`) || strings.Contains(body, "user-token") {
+		t.Fatalf("status: %d %s", code, body)
+	}
+	var kept []byte
+	if err := h.pool.QueryRow(ctx, `SELECT token_enc FROM ext_social_account WHERE workspace_id = $1`, h.ws).Scan(&kept); err != nil || strings.Contains(string(kept), "user-token") {
+		t.Fatalf("the kept token must be sealed: %v", err)
+	}
+	if code, body := call("/social/import", `{"items":[{"page_id":"P1","project_id":""}]}`); code != http.StatusOK || !strings.Contains(body, `"updated":1`) {
+		t.Fatalf("import with the kept token: %d %s", code, body)
+	}
+	if code, _ := request(http.MethodDelete, "/social/account", ""); code != http.StatusNoContent {
+		t.Fatalf("forget: %d", code)
+	}
+	if code, _ := call("/social/pages", `{}`); code != http.StatusBadRequest {
+		t.Fatalf("a forgotten token must be gone, got %d", code)
 	}
 }
