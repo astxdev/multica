@@ -12,6 +12,7 @@ import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } f
 import { GROUP_TONE, nodeKind } from "./flow-catalog";
 import { switchCases, type FlowNode, type FlowRunDetail } from "./flows-api";
 import { STATUS_LABELS } from "./flow-iterations";
+import { NodeRunButtons } from "./flow-run-controls";
 import { NodeTestResult, activeNodes } from "./flow-test-run";
 
 export type StepData = { step: FlowNode };
@@ -99,6 +100,7 @@ export function StepNodeView({ data, selected }: NodeProps<StepNode>) {
       <p className="w-full truncate text-center text-caption text-muted-foreground">
         {status ? (STATUS_LABELS[status] ?? status) : label}
       </p>
+      <NodeRunButtons nodeId={id} isTrigger={type === "trigger"} />
       {test && (
         // Opaque, so it stays readable over a neighbouring node. hidden when empty,
         // as when a node the test has not reached renders nothing.

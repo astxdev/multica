@@ -146,9 +146,9 @@ func (e *FlowEngine) stopCancelledRun(ctx context.Context, runID pgtype.UUID) er
 	rows, err := e.Pool.Query(ctx, `
 		SELECT n.id, n.issue_id, n.status = 'running' AND COALESCE(jsonb_typeof(n.input), '') = 'string',
 		  n.started_at < now() - interval '1 minute',
-		  CASE r.status WHEN 'failed' THEN 'interrompido porque outro ramo falhou' ELSE 'execução cancelada' END
+		  CASE WHEN n.error = $2 THEN n.error WHEN r.status = 'failed' THEN 'interrompido porque outro ramo falhou' ELSE 'execução cancelada' END
 		FROM ext_flow_node_run n JOIN ext_flow_run r ON r.id = n.run_id
-		WHERE r.id = $1 AND r.status IN ('cancelled', 'failed') AND n.status IN ('running', 'waiting_approval')`, runID)
+		WHERE r.id = $1 AND r.status IN ('cancelled', 'failed') AND n.status IN ('running', 'waiting_approval')`, runID, stoppedByUser)
 	if err != nil {
 		return fmt.Errorf("list open steps: %w", err)
 	}

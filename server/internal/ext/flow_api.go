@@ -44,6 +44,7 @@ func (a *API) mountFlows(r chi.Router) {
 		r.Get("/flow-runs/{id}", a.getFlowRun)
 		r.Post("/flow-runs/{id}/decision", a.decideFlowRun)
 		r.Post("/flow-runs/{id}/retry", a.retryFlowRun)
+		r.Post("/flow-runs/{id}/stop", a.stopFlowNode)
 		r.Post("/flow-runs/{id}/cancel", a.cancelFlowRun)
 		r.Post("/flows/{id}/test-runs", a.startTestRun)
 		r.Post("/flow-runs/{id}/step", a.stepTestRun)
@@ -611,63 +612,6 @@ func (a *API) decideFlowRun(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "failed to record the decision")
 	case updated == 0:
 		respondError(w, http.StatusConflict, "este nó não está aguardando aprovação")
-	default:
-		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-// retryFlowRun re-runs what failed or was interrupted in a failed run, keeping
-// the outputs of the steps that finished.
-func (a *API) retryFlowRun(w http.ResponseWriter, r *http.Request) {
-	ws, ok := scope(w, r)
-	if !ok {
-		return
-	}
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	// Open steps and child runs still belong to the executor, which is stopping
-	// their tasks. A failed loop or sub-flow step is reopened instead of
-	// deleted, all the way down, so what had finished is kept.
-	var updated int
-	err := a.DB.QueryRow(r.Context(), `
-		WITH RECURSIVE run AS (
-		  UPDATE ext_flow_run r SET status = 'running', error = '', completed_at = NULL
-		  WHERE r.workspace_id = $1 AND r.id = $2 AND r.status = 'failed' AND r.parent_run_id IS NULL
-		    AND NOT EXISTS (
-		      WITH RECURSIVE below AS (
-		        SELECT id, status FROM ext_flow_run WHERE parent_run_id = r.id
-		        UNION ALL
-		        SELECT c.id, c.status FROM ext_flow_run c JOIN below ON c.parent_run_id = below.id)
-		      SELECT 1 FROM below WHERE status IN ('running', 'waiting_approval')
-		      UNION ALL
-		      SELECT 1 FROM ext_flow_node_run n
-		      WHERE (n.run_id = r.id OR n.run_id IN (SELECT id FROM below)) AND n.status IN ('running', 'waiting_approval'))
-		  RETURNING r.id),
-		tree AS (
-		  SELECT id FROM run
-		  UNION ALL
-		  SELECT c.id FROM tree
-		  JOIN ext_flow_run c ON c.parent_run_id = tree.id
-		  JOIN ext_flow_node_run s ON s.id = c.parent_step_id
-		  WHERE c.status IN ('failed', 'cancelled') AND s.status IN ('failed', 'cancelled')),
-		reopened AS (
-		  UPDATE ext_flow_node_run n SET status = 'running', error = '', attempt = 0, completed_at = NULL
-		  FROM tree WHERE n.run_id = tree.id AND n.status IN ('failed', 'cancelled')
-		    AND EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id)),
-		node AS (
-		  DELETE FROM ext_flow_node_run n USING tree WHERE n.run_id = tree.id AND n.status IN ('failed', 'cancelled')
-		    AND NOT EXISTS (SELECT 1 FROM ext_flow_run c WHERE c.parent_step_id = n.id)),
-		children AS (
-		  UPDATE ext_flow_run c SET status = 'running', error = '', completed_at = NULL
-		  FROM tree WHERE c.id = tree.id AND c.parent_run_id IS NOT NULL)
-		SELECT count(*) FROM run`, ws, id).Scan(&updated)
-	switch {
-	case err != nil:
-		respondError(w, http.StatusInternalServerError, "failed to retry run")
-	case updated == 0:
-		respondError(w, http.StatusConflict, "só é possível tentar de novo uma execução que falhou, depois que os outros ramos pararem")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
