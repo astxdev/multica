@@ -28,6 +28,8 @@ func (a *API) mountSocial(r chi.Router) {
 		r.Put("/social/connections/{id}", a.updateConnection)
 		r.Delete("/social/connections/{id}", a.deleteConnection)
 		r.Post("/social/connections/{id}/test", a.testConnection)
+		r.Post("/social/pages", a.listImportablePages)
+		r.Post("/social/import", a.importPages)
 		r.Get("/social/posts", a.listSocialPosts)
 		r.Post("/social/posts/{id}/retry", a.retrySocialPost)
 	})

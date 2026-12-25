@@ -36,7 +36,24 @@ const postSchema = z.object({
   attempts: z.number().default(0),
 });
 
+const importablePagesSchema = z.object({
+  pages: z.array(
+    z.object({
+      page_id: z.string(),
+      page_name: z.string().default(""),
+      ig_username: z.string().default(""),
+      has_instagram: z.boolean().default(false),
+      can_publish: z.boolean().default(false),
+      connected: z.boolean().default(false),
+      project_id: z.string().default(""),
+    }),
+  ),
+});
+
+const importResultSchema = z.object({ created: z.number().default(0), updated: z.number().default(0) });
+
 export type SocialConnection = z.output<typeof connectionSchema>;
+export type ImportablePage = z.output<typeof importablePagesSchema>["pages"][number];
 export type SocialPost = z.output<typeof postSchema>;
 
 /** @param data - Raw JSON. @returns Connections, empty when malformed. */
@@ -51,6 +68,13 @@ export function parsePosts(data: unknown): SocialPost[] {
   return parseWithFallback<SocialPost[]>(data, z.array(postSchema), [], {
     endpoint: "GET /api/ext/social/posts",
   });
+}
+
+/** @param data - Raw JSON. @returns Pages the token reaches, empty when malformed. */
+export function parseImportablePages(data: unknown): ImportablePage[] {
+  return parseWithFallback<{ pages: ImportablePage[] }>(data, importablePagesSchema, { pages: [] }, {
+    endpoint: "POST /api/ext/social/pages",
+  }).pages;
 }
 
 export const POST_STATUS_LABELS: Record<string, string> = {
@@ -76,6 +100,16 @@ export const socialApi = {
   updateConnection: async (id: string, input: { name: string; token?: string; project_id?: string }): Promise<void> => {
     await api.extRequest(`/social/connections/${id}`, { method: "PUT", body: input });
   },
+  /** Lists what a Meta token reaches; nothing is saved. */
+  importablePages: async (token: string) =>
+    parseImportablePages(await api.extRequest("/social/pages", { method: "POST", body: { token } })),
+  importPages: async (token: string, items: { page_id: string; project_id: string }[]) =>
+    parseWithFallback(
+      await api.extRequest("/social/import", { method: "POST", body: { token, items } }),
+      importResultSchema,
+      { created: 0, updated: 0 },
+      { endpoint: "POST /api/ext/social/import" },
+    ),
   testConnection: async (id: string): Promise<void> => {
     await api.extRequest(`/social/connections/${id}/test`, { method: "POST" });
   },
