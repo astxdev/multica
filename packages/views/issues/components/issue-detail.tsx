@@ -2271,7 +2271,7 @@ export function IssueDetail({ issueId, onDelete, onDone, defaultSidebarOpen = tr
       <QuickActionsSection issueId={issue.id} />
 
       {/* FORK: the fork's own section, e.g. the client approval of a post. */}
-      {extIssueSection?.({ id: issue.id, description: issue.description ?? "" })}
+      {extIssueSection?.({ id: issue.id, description: issue.description ?? "", status: issue.status })}
 
       {/* Parent issue — standalone section, only when the issue has a
           parent. Setting a parent is reachable via the issue actions menu;
