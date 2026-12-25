@@ -146,7 +146,7 @@ func (n *FlowNotifier) deliver(ctx context.Context, job notifyJob) error {
 		return fmt.Errorf("decode steps: %w", err)
 	}
 	if n.AppURL != "" {
-		report.Link = strings.TrimRight(n.AppURL, "/") + "/" + slug + "/settings?tab=ext-flows"
+		report.Link = strings.TrimRight(n.AppURL, "/") + "/" + slug + "/flows"
 	}
 
 	// Members are read at send time: whoever left the workspace gets nothing.

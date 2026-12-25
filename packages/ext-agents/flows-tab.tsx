@@ -1,6 +1,6 @@
 /**
  * @file flows-tab.tsx
- * @description Settings tab that lists the workspace's flows and opens the editor.
+ * @description List of the workspace's flows, which opens the editor.
  *
  * Responsibility: create, import, open, duplicate and delete flows (RF-24, RF-29). Copy is pt-BR.
  * Layer: web (fork package)
@@ -20,7 +20,7 @@ import { extKeys } from "./keys";
 import { Empty, Section, useExtMutation } from "./shared";
 
 /**
- * Content of the "Fluxos" settings tab.
+ * Content of the "Fluxos" page.
  *
  * @param props.wsId - Current workspace id
  */
@@ -36,7 +36,6 @@ export function FlowsTab({ wsId }: { wsId: string }) {
   const duplicate = useExtMutation(wsId, async (flow: Flow) => setOpenId(await flowsApi.duplicate(flow)));
   return (
     <div className="space-y-8">
-      <h2 className="text-title-lg font-semibold tracking-tight">Fluxos</h2>
       <Section
         title="Fluxos de agentes"
         description="Encadeie agentes, condições e aprovações. Um fluxo publicado pode rodar manualmente, por webhook ou por agenda."

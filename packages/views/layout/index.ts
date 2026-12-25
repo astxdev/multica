@@ -1,4 +1,7 @@
 export { AppSidebar } from "./app-sidebar";
+// FORK
+export { ExtNavContext, type ExtNavItem, type UseExtNavItems } from "./ext-nav";
+export { PageHeader } from "./page-header";
 export {
   CollectionPageHeader,
   CollectionPageHeaderAction,

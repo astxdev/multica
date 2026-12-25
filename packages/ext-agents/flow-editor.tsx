@@ -62,7 +62,7 @@ const SOCIAL_NODE_HELP =
 
 const nodeTypes = { step: StepNodeView };
 
-const EDGE_OPTIONS = { type: "smoothstep", markerEnd: { type: MarkerType.ArrowClosed } };
+const EDGE_OPTIONS = { type: "default", markerEnd: { type: MarkerType.ArrowClosed } };
 
 /** Keeps a small flow from being blown up when framed. */
 const FIT_VIEW = { maxZoom: 1, padding: 0.2 };
@@ -328,7 +328,7 @@ function NodePanel(props: {
               ))}
             </NativeSelect>
             <span className="block text-caption text-muted-foreground">
-              Cadastre em Configurações → Fluxos. Não cole tokens nos cabeçalhos: eles ficam salvos no fluxo, visíveis a quem o edita.
+              Cadastre na página Fluxos, no menu lateral. Não cole tokens nos cabeçalhos: eles ficam salvos no fluxo, visíveis a quem o edita.
             </span>
           </label>
           <p className="text-caption text-muted-foreground">
