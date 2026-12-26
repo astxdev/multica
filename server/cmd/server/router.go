@@ -966,6 +966,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// FORK: public client approval page, authenticated by the token in the path.
 	(&ext.ApprovalPage{DB: pool, Flags: opts.FeatureFlags, MediaPath: h.SocialPreviewPath, OnDecision: commentClientDecision(pool, bus, h.ApplyClientDecision)}).Mount(r)
 
+	// FORK: client brand data for agents, authenticated by a per-client key.
+	(&ext.API{DB: pool, Flags: opts.FeatureFlags, Files: clientFileStore(h)}).MountAgentClients(r)
+
 	// WebSocket
 	mc := &membershipChecker{queries: queries}
 	pr := &patResolver{queries: queries, cache: patCache}
@@ -1576,7 +1579,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/api/ext-guard/check", h.Guardrails.Check)
 
 			// FORK: model catalog and runtime limits, human owners/admins only.
-			(&ext.API{DB: pool, Flags: opts.FeatureFlags, NextRun: service.ComputeNextRun, Hermes: ext.HermesFromEnv()}).Mount(r,
+			(&ext.API{DB: pool, Flags: opts.FeatureFlags, NextRun: service.ComputeNextRun, Hermes: ext.HermesFromEnv(), Files: clientFileStore(h)}).Mount(r,
 				middleware.RequireWorkspaceRole(queries, "owner", "admin"),
 				handler.RequireHumanActor,
 			)

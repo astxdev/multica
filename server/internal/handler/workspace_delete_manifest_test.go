@@ -65,6 +65,10 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"ext_social_connection":             workspaceDelete, // FORK
 	"ext_social_post":                   workspaceDelete, // FORK
 	"ext_social_account":                workspaceDelete, // FORK
+	"ext_client":                        workspaceDelete, // FORK
+	"ext_client_media_folder":           workspaceDelete, // FORK
+	"ext_client_file":                   workspaceDelete, // FORK
+	"ext_catalog_item":                  workspaceDelete, // FORK
 	"ext_client_approval":               workspaceDelete, // FORK
 	"ext_agent_profile":                 workspaceDelete, // FORK
 	"ext_agent_skill_pin":               workspaceDelete, // FORK

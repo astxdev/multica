@@ -642,6 +642,20 @@ export class ApiClient {
     });
   }
 
+  // FORK: multipart upload to /api/ext; the browser sets the boundary header.
+  async extUpload(path: string, form: FormData): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/ext${path}`, {
+      method: "POST",
+      headers: this.authHeaders(),
+      body: form,
+      credentials: "include",
+    });
+    if (!res.ok) {
+      if (res.status === 401) this.handleUnauthorized();
+      throw new Error(await this.parseErrorMessage(res, `Upload failed: ${res.status}`));
+    }
+  }
+
   // Auth
   async sendCode(email: string): Promise<void> {
     await this.fetch("/auth/send-code", {

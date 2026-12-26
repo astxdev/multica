@@ -7,6 +7,8 @@ O que este fork (astx) acrescenta ao Multica e onde ele encosta no código do up
 | Caminho | Conteúdo |
 | --- | --- |
 | `server/internal/ext/` | Feature flags, catálogo de modelos, gateway LiteLLM, limite por runtime, API `/api/ext` |
+| `server/internal/ext/client/`, `client_*.go` | Ficha do cliente (marca, pastas do Drive, arquivos, catálogo) e a API `/api/ext-brand` lida pelos agentes |
+| `deploy/ext/import-astx.py` | Recria clientes a partir de um backup do banco da plataforma ASTX |
 | `server/internal/ext/client_approval*.go` | Aprovação do post pelo cliente: links, página pública `/api/ext-approval/{token}` e barreira no nó de publicar |
 | `server/migrations/9001_*` em diante | Tabelas `ext_*` (migrations do fork começam em 9001) |
 | `server/pkg/db/generated/ext_dbtx.go` | Expõe o `DBTX` do sqlc para o módulo `ext`. Arquivo próprio dentro de um diretório gerado |
@@ -19,7 +21,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 
 | Arquivo | Mudança |
 | --- | --- |
-| `server/cmd/server/router.go` | Liga o gateway, o limitador e as rotas `/api/ext` |
+| `server/cmd/server/router.go` | Liga o gateway, o limitador e as rotas `/api/ext` e `/api/ext-brand` (`ext_clients.go`, arquivo próprio) |
 | `server/internal/handler/handler.go` | Campos `ModelGateway` e `Guardrails` |
 | `server/internal/handler/daemon.go` | No claim da task: modelo do gateway e argumentos dos guardrails |
 | `server/internal/handler/workspace.go` | Limpa as tabelas `ext_*` ao excluir o workspace |
@@ -28,7 +30,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/cmd/server/ext_flows.go` | Arquivo próprio: liga o executor de fluxos ao `IssueService` e inicia o publicador de redes sociais (`startSocialPublisher`, chamado no `router.go`) |
 | `server/internal/handler/ext_social_media.go` | Arquivo próprio: entrega ao publicador de redes sociais o link público e os bytes dos anexos |
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
-| `packages/core/api/client.ts` | Método `extRequest` |
+| `packages/core/api/client.ts` | Métodos `extRequest` e `extUpload` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` | Monta o botão flutuante de ajuda (o vídeo é um embed do YouTube) e preenche o espaço da lateral da issue |
 | `packages/views/issues/components/issue-detail.tsx` (+ `ext-issue-slot.tsx`, `index.ts`) | Espaço na lateral da issue, usado pela seção "Aprovação do cliente" |
@@ -59,6 +61,14 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - **Importar páginas** (`social_import.go`, `social-import-dialog.tsx`): um token de usuário estendido ou de usuário do sistema cria uma conexão por Página; só o token de cada Página é guardado, a menos que a pessoa marque para salvar o da conta (`ext_social_account`, `social_account.go`): cifrado, um por workspace, nunca devolvido pela API.
 - **Reels:** um vídeo MP4/MOV entregue na issue vira reel no Instagram e no Facebook (`social_meta_reels.go`) e aparece com player na página do cliente. A Meta baixa o arquivo pela rota `signed-download` já existente; não há envio por upload, então `MULTICA_PUBLIC_URL` é obrigatória.
 - O Instagram só aceita JPEG: a Meta busca a arte em `/api/ext-media/{id}.jpg` (rota em `router.go`), que converte na entrega.
+
+## Ficha do cliente (`FF_EXT_CLIENTS`)
+
+- Tela **Clientes** na barra lateral, só para dono e admin.
+- Cada cliente tem uma chave própria, guardada só como hash e mostrada uma vez. Ela lê apenas aquele cliente.
+- `/api/ext-brand` responde no mesmo formato da API de ingestão da plataforma ASTX. Para um agente passar a ler do Multica, troque `ASTX_BRAND_URL` (termina em `/api/ext-brand/brand-assets`) e `ASTX_INGEST_KEY`. Só leitura de marca e registro de catálogo: não há entrega de posts nem envio de arquivos por essa API.
+- Os links de download valem 1 hora e caem quando a chave é trocada ou revogada. `MULTICA_PUBLIC_URL` define o endereço deles.
+- Excluir o workspace apaga as linhas, mas não os objetos no armazenamento. Excluir o cliente apaga os dois.
 
 ## Ligar sem o LiteLLM
 
