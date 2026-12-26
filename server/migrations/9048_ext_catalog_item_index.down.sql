@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS ext_catalog_item_idx;

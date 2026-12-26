@@ -32,6 +32,8 @@ type API struct {
 	Meta *Meta
 	// Hermes sends approval links by WhatsApp; nil when not configured.
 	Hermes *Hermes
+	// Files stores the clients' brand files; nil when storage is not configured.
+	Files FileStore
 }
 
 // Model is a catalog entry (RF-01).
@@ -77,6 +79,7 @@ func (a *API) Mount(r chi.Router, guards ...func(http.Handler) http.Handler) {
 		a.mountFlows(r)
 		a.mountSocial(r)
 		a.mountClientApprovals(r)
+		a.mountClients(r)
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireFlag(FlagModelGateway))
 			r.Get("/models", a.listModels)
@@ -144,6 +147,7 @@ func (a *API) getConfig(w http.ResponseWriter, r *http.Request) {
 		"guardrails":           enabled(r.Context(), a.Flags, FlagGuardrails),
 		"versions":             enabled(r.Context(), a.Flags, FlagVersions),
 		"flows":                enabled(r.Context(), a.Flags, FlagFlows),
+		"clients":              enabled(r.Context(), a.Flags, FlagClients),
 		"client_approval":      enabled(r.Context(), a.Flags, FlagClientApproval),
 		"client_approval_send": enabled(r.Context(), a.Flags, FlagClientApproval) && a.Hermes != nil,
 	})

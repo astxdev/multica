@@ -19,6 +19,8 @@ const (
 	FlagFlows         = "ext_flows"
 	// FlagClientApproval requires the client to approve a post before it is queued.
 	FlagClientApproval = "ext_client_approval"
+	// FlagClients enables the agency's client records and the agents' brand API.
+	FlagClients = "ext_clients"
 )
 
 func enabled(ctx context.Context, flags *featureflag.Service, key string) bool {

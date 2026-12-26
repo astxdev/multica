@@ -21,7 +21,7 @@ describe("ext api parsing", () => {
       versions: false,
       flows: false,
       client_approval: false,
-      client_approval_send: false,
+      client_approval_send: false, clients: false,
       });
     },
   );
@@ -34,7 +34,7 @@ describe("ext api parsing", () => {
       versions: false,
       flows: false,
       client_approval: false,
-      client_approval_send: false,
+      client_approval_send: false, clients: false,
     });
   });
 

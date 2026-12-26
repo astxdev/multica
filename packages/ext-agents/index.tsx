@@ -25,6 +25,7 @@ export { ExtHelpWidget } from "./help-widget";
 export { renderExtIssueSection } from "./approval-section";
 export { ExtFlowsPage, useExtNavItems } from "./flows-page";
 export { ExtAgentImportButton } from "./agent-import-dialog";
+export { ExtClientsPage } from "./clients-page";
 
 /**
  * Builds the fork's settings tabs. The server answers /api/ext only to human
