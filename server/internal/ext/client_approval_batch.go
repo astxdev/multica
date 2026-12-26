@@ -50,7 +50,7 @@ func postReadiness(ctx context.Context, q db.DBTX, ws, issue pgtype.UUID, descri
 		return content, "", err
 	}
 	if len(content.Media) == 0 {
-		return content, "anexe a arte na issue antes de enviar para o cliente", nil
+		return content, "anexe a arte ou o vídeo na issue antes de enviar para o cliente", nil
 	}
 	return content, "", nil
 }

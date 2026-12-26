@@ -93,6 +93,7 @@ func startSocialPublisher(pool *pgxpool.Pool, flags *featureflag.Service, media 
 		Secrets:     box,
 		MediaURL:    media.SocialMediaURL,
 		MediaData:   media.SocialMediaData,
+		VideoURL:    media.SocialVideoURL,
 		OnPublished: media.MarkIssuePublished,
 	}
 	go publisher.Run(context.Background())

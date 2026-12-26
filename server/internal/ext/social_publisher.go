@@ -44,6 +44,9 @@ type SocialPublisher struct {
 	// MediaData reads an attachment's bytes; it is the Facebook fallback when
 	// there is no public URL. Injected because storage lives outside this package.
 	MediaData func(ctx context.Context, attachmentID string) (data []byte, filename string, err error)
+	// VideoURL returns a public https URL of a video attachment, or "". Meta only
+	// receives reels by URL, so there is no upload fallback.
+	VideoURL func(ctx context.Context, attachmentID string) string
 	// OnPublished is told once when every post of an issue is live.
 	OnPublished func(ctx context.Context, workspace, issue pgtype.UUID) error
 }
@@ -160,6 +163,9 @@ func (p *SocialPublisher) deliver(ctx context.Context, d duePost) (externalID st
 	if err != nil {
 		return "", false, err
 	}
+	if video, reel := reelVideo(media); reel {
+		return p.deliverReel(ctx, d, token, pageID, igUser, video)
+	}
 	switch d.Platform {
 	case PlatformFacebook:
 		items := make([]MetaMedia, 0, len(media))
@@ -190,6 +196,29 @@ func (p *SocialPublisher) deliver(ctx context.Context, d duePost) (externalID st
 			urls = append(urls, u)
 		}
 		id, err := p.Meta.PublishInstagram(ctx, token, igUser, d.Caption, urls)
+		return id, false, err
+	}
+	return "", false, fmt.Errorf("plataforma desconhecida: %s", d.Platform)
+}
+
+// deliverReel publishes a video post as a reel on either network.
+func (p *SocialPublisher) deliverReel(ctx context.Context, d duePost, token, pageID, igUser string, video socialMedia) (externalID string, scheduled bool, err error) {
+	var u string
+	if p.VideoURL != nil {
+		u = p.VideoURL(ctx, video.AttachmentID)
+	}
+	if u == "" {
+		return "", false, errors.New("o reel precisa de URL pública para o vídeo: defina MULTICA_PUBLIC_URL com o endereço público do servidor")
+	}
+	switch d.Platform {
+	case PlatformFacebook:
+		out, err := p.Meta.PublishFacebookReel(ctx, token, pageID, d.Caption, u, d.At)
+		return out.PostID, out.Scheduled, err
+	case PlatformInstagram:
+		if igUser == "" {
+			return "", false, errors.New("a conexão não tem conta do Instagram")
+		}
+		id, err := p.Meta.PublishInstagramReel(ctx, token, igUser, d.Caption, u)
 		return id, false, err
 	}
 	return "", false, fmt.Errorf("plataforma desconhecida: %s", d.Platform)

@@ -66,10 +66,23 @@ func childrenFinished(children []childIssue) bool {
 	return true
 }
 
+// mediaVideo marks a video entry. Images carry no type, so posts queued or
+// approved before videos existed keep the same JSON and content hash.
+const mediaVideo = "video"
+
 // socialMedia is one entry of ext_social_post.media.
 type socialMedia struct {
 	AttachmentID string `json:"attachment_id,omitempty"`
 	URL          string `json:"url,omitempty"`
+	Type         string `json:"type,omitempty"`
+}
+
+// reelVideo returns the video of a reel post. A video is always alone: see issueMedia.
+func reelVideo(media []socialMedia) (socialMedia, bool) {
+	if len(media) == 1 && media[0].Type == mediaVideo {
+		return media[0], true
+	}
+	return socialMedia{}, false
 }
 
 // plannedPost is a post validated and ready to be queued.
@@ -84,40 +97,61 @@ type plannedPost struct {
 	Hash string
 }
 
-// issueImages lists the art of a post, oldest first. The latest delivery wins:
-// the images of the newest agent comment that has any, unless images were
-// attached to the issue itself after it. Without an agent delivery, the images
-// attached to the issue are used. Images in people's comments are never
-// published: they are usually references and screenshots.
-func issueImages(ctx context.Context, tx db.DBTX, ws, issue pgtype.UUID) ([]socialMedia, error) {
+// issueMedia lists the media of a post: the images of the art, oldest first, or
+// the one video of a reel. The latest delivery wins: the newest agent comment
+// with media, unless media was attached to the issue itself after it. A video
+// delivery outranks image ones, so a check frame posted later by the editor
+// does not turn the reel into a still. Without an agent delivery, the media
+// attached to the issue is used. Media in people's comments is never published:
+// it is usually references and screenshots.
+func issueMedia(ctx context.Context, tx db.DBTX, ws, issue pgtype.UUID) ([]socialMedia, error) {
 	rows, err := tx.Query(ctx, `
-		WITH delivery AS (
-			SELECT c.id, c.created_at FROM comment c
+		WITH media AS (
+			SELECT id, comment_id, issue_id, created_at, content_type IN ('video/mp4', 'video/quicktime') AS video
+			FROM attachment
+			WHERE workspace_id = $1 AND (content_type LIKE 'image/%' OR content_type IN ('video/mp4', 'video/quicktime'))
+		), delivery AS (
+			SELECT c.id, c.created_at, bool_or(m.video) AS video
+			FROM comment c JOIN media m ON m.comment_id = c.id
 			WHERE c.workspace_id = $1 AND c.issue_id = $2 AND c.author_type = 'agent'
-			  AND EXISTS (SELECT 1 FROM attachment a WHERE a.comment_id = c.id AND a.content_type LIKE 'image/%')
-			ORDER BY c.created_at DESC, c.id DESC LIMIT 1
+			GROUP BY c.id, c.created_at
+			ORDER BY bool_or(m.video) DESC, c.created_at DESC, c.id DESC LIMIT 1
 		), direct AS (
-			SELECT id, created_at FROM attachment
-			WHERE workspace_id = $1 AND issue_id = $2 AND comment_id IS NULL AND content_type LIKE 'image/%'
+			SELECT id, created_at, video FROM media
+			WHERE issue_id = $2 AND comment_id IS NULL
 			  AND created_at > COALESCE((SELECT created_at FROM delivery), '-infinity')
+			  AND (video OR NOT COALESCE((SELECT video FROM delivery), false))
 		)
-		SELECT id::text FROM (
-			SELECT id, created_at FROM direct
+		SELECT id::text, video FROM (
+			SELECT id, created_at, video FROM direct
 			UNION ALL
-			SELECT a.id, a.created_at FROM attachment a JOIN delivery d ON a.comment_id = d.id
-			WHERE a.content_type LIKE 'image/%' AND NOT EXISTS (SELECT 1 FROM direct)
+			SELECT m.id, m.created_at, m.video FROM media m JOIN delivery d ON m.comment_id = d.id
+			WHERE NOT EXISTS (SELECT 1 FROM direct)
 		) art
 		ORDER BY created_at, id`, ws, issue)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	type row struct {
+		ID    string
+		Video bool
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
 		return nil, err
 	}
-	out := make([]socialMedia, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, socialMedia{AttachmentID: id})
+	out := make([]socialMedia, 0, len(found))
+	var video *socialMedia
+	for _, f := range found {
+		if f.Video {
+			// Oldest first, so the last one seen is the newest cut.
+			video = &socialMedia{AttachmentID: f.ID, Type: mediaVideo}
+			continue
+		}
+		out = append(out, socialMedia{AttachmentID: f.ID})
+	}
+	if video != nil {
+		return []socialMedia{*video}, nil
 	}
 	return out, nil
 }
@@ -188,7 +222,7 @@ func planPosts(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, children []childI
 			continue
 		}
 		if len(media) == 0 && contains(platforms, PlatformInstagram) {
-			fail("o Instagram precisa de imagem: anexe a arte na issue")
+			fail("o Instagram precisa de imagem ou vídeo: anexe a arte ou o MP4 na issue")
 			continue
 		}
 		posts = append(posts, plannedPost{Issue: c.ID, Title: c.Title, Caption: block.Caption, Platforms: platforms, At: block.PublishAt, Media: media, Hash: content.hash()})
