@@ -81,6 +81,7 @@ const (
 type approvalCard struct {
 	ID, Title, Caption, When, Networks, Hash string
 	Images                                   []string
+	Video                                    string
 	State, Note, Feedback, Error             string
 	Number, Total                            int
 	// Next is the anchor the page scrolls to after answering this post.
@@ -134,6 +135,7 @@ article{background:#fff;border:1px solid var(--line);margin:0 0 1.5rem;scroll-ma
 article .head{padding:1rem 1rem .85rem}
 article h2{font-size:1.2rem;line-height:1.25;font-weight:600;letter-spacing:-.01em;margin:.35rem 0 0;overflow-wrap:anywhere}
 .meta{color:var(--soft)}
+.reel{display:block;width:100%;max-height:75vh;background:#0f182b}
 .art{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;background:#0f182b;-webkit-overflow-scrolling:touch}
 .art figure{flex:0 0 100%;margin:0;scroll-snap-align:center;position:relative;display:flex;align-items:center}
 .art img{display:block;width:100%;height:auto}
@@ -167,7 +169,7 @@ footer{color:var(--soft);text-align:center;padding:1.5rem 0 0}
 {{if .Message}}<h1>{{.Message}}</h1>
 {{else if eq .Open 0}}<h1>Tudo respondido.<br>Obrigado!</h1><p>A equipe já recebeu as suas respostas.</p>
 {{else}}<h1>{{if .Name}}Olá, {{.Name}}.{{else}}Olá!{{end}}</h1>
-<p>{{if eq .Total 1}}Seu post está pronto. Confira a arte e a legenda e responda no fim.{{else}}São {{.Total}} posts para você conferir. Responda um de cada vez, no seu ritmo.{{end}}</p>{{end}}
+<p>{{if eq .Total 1}}Seu post está pronto. Confira o conteúdo e a legenda e responda no fim.{{else}}São {{.Total}} posts para você conferir. Responda um de cada vez, no seu ritmo.{{end}}</p>{{end}}
 </div></header>
 {{if and (not .Message) (gt .Total 1)}}<div class="progress"><div class="wrap">
 <div class="row mono"><span>{{.Answered}} de {{.Total}} respondidos</span>{{if gt .Open 0}}<span>faltam {{.Open}}</span>{{else}}<span>concluído</span>{{end}}</div>
@@ -180,9 +182,10 @@ footer{color:var(--soft);text-align:center;padding:1.5rem 0 0}
 <h2>{{.Title}}</h2>
 </div>
 {{if eq .State "open"}}
+{{if .Video}}<video class="reel" src="{{.Video}}#t=0.1" controls playsinline preload="metadata" aria-label="Vídeo do post"></video>{{else}}
 {{$n := len .Images}}
 <div class="art" tabindex="0" aria-label="Arte do post">{{range $i, $src := .Images}}<figure><img src="{{$src}}" alt="Arte {{inc $i}} de {{$n}}" loading="lazy">{{if gt $n 1}}<figcaption class="mono">{{inc $i}}/{{$n}}</figcaption>{{end}}</figure>{{end}}</div>
-{{if gt $n 1}}<p class="swipe mono">← arraste para ver as {{$n}} imagens →</p>{{end}}
+{{if gt $n 1}}<p class="swipe mono">← arraste para ver as {{$n}} imagens →</p>{{end}}{{end}}
 <div class="body">
 <span class="mono meta">Legenda</span>
 <p class="caption">{{.Caption}}</p>
@@ -224,7 +227,7 @@ func (p *ApprovalPage) render(w http.ResponseWriter, status int, v approvalView)
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self' https: http:; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self' https: http:; media-src 'self' https: http:; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	if logo, err := approvalAssets.ReadFile("approval_assets/logo.svg"); err == nil {
 		v.Logo = template.HTML(logo) // our own embedded file
@@ -324,6 +327,10 @@ func (p *ApprovalPage) fill(card *approvalCard, c postContent) {
 		src := m.URL
 		if src == "" && p.MediaPath != nil {
 			src = p.MediaPath(m.AttachmentID)
+		}
+		if m.Type == mediaVideo {
+			card.Video = src
+			continue
 		}
 		card.Images = append(card.Images, src)
 	}

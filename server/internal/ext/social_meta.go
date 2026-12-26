@@ -326,6 +326,11 @@ func (m *Meta) PublishInstagram(ctx context.Context, token, igUserID, caption st
 	if err != nil {
 		return "", err
 	}
+	return m.igPublish(ctx, token, igUserID, container)
+}
+
+// igPublish waits for Meta to process a container and publishes it.
+func (m *Meta) igPublish(ctx context.Context, token, igUserID, container string) (string, error) {
 	if err := m.igWaitFinished(ctx, token, container); err != nil {
 		return "", err
 	}
@@ -368,7 +373,7 @@ func (m *Meta) igWaitFinished(ctx context.Context, token, container string) erro
 		case "FINISHED", "PUBLISHED":
 			return nil
 		case "ERROR", "EXPIRED":
-			return fmt.Errorf("a Meta não conseguiu processar a mídia (status %s): confira se a imagem é JPEG e se a URL é pública", out.Status)
+			return fmt.Errorf("a Meta não conseguiu processar a mídia (status %s): confira o formato do arquivo (imagem JPEG ou vídeo MP4 H.264) e se a URL é pública", out.Status)
 		}
 		if !m.now().Before(deadline) {
 			return &MetaError{Message: "a Meta demorou demais para processar a mídia", Transient: true}

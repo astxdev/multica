@@ -32,7 +32,7 @@ func TestIssueImagesTakesTheLatestDelivery(t *testing.T) {
 	}
 	want := func(step string, ids ...string) {
 		t.Helper()
-		got, err := issueImages(ctx, s.pool, s.ws, issue)
+		got, err := issueMedia(ctx, s.pool, s.ws, issue)
 		if err != nil {
 			t.Fatal(err)
 		}

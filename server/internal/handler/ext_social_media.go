@@ -36,6 +36,17 @@ func (h *Handler) SocialMediaURL(_ context.Context, attachmentID string) string 
 		"?exp=" + strconv.FormatInt(exp, 10) + "&sig=" + signAttachmentCapability(attachmentID, exp)
 }
 
+// SocialVideoURL returns an absolute, signed, time-limited URL Meta can fetch a
+// video attachment from, or "" without a public https address. It reuses the
+// signed download route, which serves the original bytes with Range support.
+func (h *Handler) SocialVideoURL(_ context.Context, attachmentID string) string {
+	base := strings.TrimRight(h.cfg.PublicURL, "/")
+	if !strings.HasPrefix(base, "https://") {
+		return ""
+	}
+	return base + h.SocialPreviewPath(attachmentID)
+}
+
 // ServeSocialJPEG serves an attachment as JPEG to whoever holds its signed link.
 func (h *Handler) ServeSocialJPEG(w http.ResponseWriter, r *http.Request) {
 	attachmentID, query := chi.URLParam(r, "id"), r.URL.Query()

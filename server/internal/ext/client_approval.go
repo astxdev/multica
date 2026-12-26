@@ -54,14 +54,17 @@ func (c postContent) hash() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// buildContent joins the post block with the images that would be published.
+// buildContent joins the post block with the media that would be published. A
+// reel keeps only its video.
 func buildContent(ctx context.Context, q db.DBTX, ws, issue pgtype.UUID, block SocialPost) (postContent, error) {
-	media, err := issueImages(ctx, q, ws, issue)
+	media, err := issueMedia(ctx, q, ws, issue)
 	if err != nil {
 		return postContent{}, err
 	}
-	for _, u := range block.ImageURLs {
-		media = append(media, socialMedia{URL: u})
+	if _, reel := reelVideo(media); !reel {
+		for _, u := range block.ImageURLs {
+			media = append(media, socialMedia{URL: u})
+		}
 	}
 	return postContent{Post: block, Media: media}, nil
 }
@@ -212,11 +215,11 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	content, err := buildContent(ctx, a.DB, ws, issue, block)
 	if err != nil {
-		respondError(w, http.StatusInternalServerError, "failed to read the images")
+		respondError(w, http.StatusInternalServerError, "failed to read the media")
 		return
 	}
 	if len(content.Media) == 0 {
-		respondError(w, http.StatusUnprocessableEntity, "anexe a arte na issue antes de enviar para o cliente")
+		respondError(w, http.StatusUnprocessableEntity, "anexe a arte ou o vídeo na issue antes de enviar para o cliente")
 		return
 	}
 
