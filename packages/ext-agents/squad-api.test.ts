@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ClientDetail } from "./clients-api";
+import { createClientTeam } from "./squad-api";
+
+const api = vi.hoisted(() => ({
+  extRequest: vi.fn(),
+  listSkills: vi.fn(),
+  listProjects: vi.fn(),
+  createProject: vi.fn(),
+  createSkill: vi.fn(),
+  listAgents: vi.fn(),
+  createAgent: vi.fn(),
+  setAgentSkills: vi.fn(),
+  getAgentEnv: vi.fn(),
+  updateAgentEnv: vi.fn(),
+}));
+vi.mock("@multica/core/api", () => ({ api }));
+
+const client: ClientDetail = {
+  id: "c1", project_id: "", has_key: false, name: "ACME", document: "", services: ["social_media"], catalog_style: "",
+  brand: { segment: "", site: "", tagline: "", palette: [], fonts: "", voice: "", rules: [], figma_url: "", figma_page: "" },
+  folders: [], files: [], catalog: [],
+};
+const options = { runtimeId: "r1", env: { PEXELS_API_KEY: "p" } };
+const agentNames = ["social-media-acme", "social-media-designer-acme", "social-video-acme"];
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.listSkills.mockResolvedValue([{ id: "s1", name: "entrega-multica" }]);
+  api.listProjects.mockResolvedValue({ projects: [] });
+  api.createProject.mockResolvedValue({ id: "p1" });
+  api.createSkill.mockResolvedValue({ id: "s2" });
+  api.listAgents.mockResolvedValue([]);
+  api.createAgent.mockImplementation(async ({ name }: { name: string }) => ({ id: name }));
+  api.extRequest.mockImplementation(async (path: string) => (path.endsWith("/key") ? { key: "mcli_new", brand_url: "u" } : {}));
+});
+
+describe("createClientTeam", () => {
+  it("creates project, skill, agents and writes the key without reading the new envs", async () => {
+    const report = await createClientTeam(client, options);
+    expect(report.steps.every((s) => s.status === "created")).toBe(true);
+    expect(api.createAgent).toHaveBeenCalledTimes(3);
+    expect(api.getAgentEnv).not.toHaveBeenCalled();
+    expect(api.updateAgentEnv).toHaveBeenCalledWith("social-video-acme", { custom_env: { PEXELS_API_KEY: "p", ASTX_BRAND_URL: "u", ASTX_INGEST_KEY: "mcli_new" } });
+    expect(api.setAgentSkills).toHaveBeenCalledWith("social-media-acme", { skill_ids: ["s1", "s2"] });
+    expect(JSON.stringify(report)).not.toContain("mcli_");
+  });
+
+  it("changes nothing when everything is already there", async () => {
+    api.listSkills.mockResolvedValue([{ id: "s1", name: "entrega-multica" }, { id: "s2", name: "brand-acme" }]);
+    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1" }], archived_at: null })));
+    api.getAgentEnv.mockResolvedValue({ custom_env: { ASTX_INGEST_KEY: "mcli_old" } });
+    const report = await createClientTeam({ ...client, project_id: "p1", has_key: true }, options);
+    expect(report.steps.every((s) => s.status === "existing")).toBe(true);
+    for (const write of [api.createProject, api.createSkill, api.createAgent, api.setAgentSkills, api.updateAgentEnv, api.extRequest]) {
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not replace an existing key unless allowed", async () => {
+    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1" }], archived_at: null })));
+    api.getAgentEnv.mockResolvedValue({ custom_env: { OTHER: "1", ASTX_INGEST_URL: "old" } });
+    const withKey = { ...client, project_id: "p1", has_key: true };
+    const refused = await createClientTeam(withKey, options);
+    expect(refused.steps.at(-1)?.status).toBe("failed");
+    expect(api.updateAgentEnv).not.toHaveBeenCalled();
+    await createClientTeam(withKey, { ...options, replaceKey: true });
+    expect(api.updateAgentEnv).toHaveBeenCalledWith("social-media-acme", { custom_env: { OTHER: "1", ASTX_BRAND_URL: "u", ASTX_INGEST_KEY: "mcli_new" } });
+  });
+
+  it("keeps going when one agent fails", async () => {
+    api.createAgent.mockRejectedValueOnce(new Error("limite"));
+    const report = await createClientTeam(client, options);
+    expect(report.steps.filter((s) => s.status === "failed")).toHaveLength(1);
+    expect(api.updateAgentEnv).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops before writing when the delivery skill is missing", async () => {
+    api.listSkills.mockResolvedValue([]);
+    await expect(createClientTeam(client, options)).rejects.toThrow("entrega-multica");
+    expect(api.createProject).not.toHaveBeenCalled();
+  });
+});

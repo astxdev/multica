@@ -24,6 +24,7 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { clientsApi, type ClientDetail, type ClientInput, type ClientKey } from "./clients-api";
 import { extKeys } from "./keys";
 import { Empty, Section, useExtMutation } from "./shared";
+import { SquadSection } from "./squad-section";
 
 const SERVICES = [
   ["social_media", "Mídias sociais"],
@@ -81,7 +82,9 @@ function ClientScreen({ wsId, id, onBack }: { wsId: string; id: string; onBack: 
       {id === "" && <ClientForm wsId={wsId} id="" initial={EMPTY_INPUT} onDone={onBack} />}
       {detail.data && (
         <>
-          <ClientForm wsId={wsId} id={id} initial={detail.data} onDone={() => {}} />
+          {/* Remounts when the team action links a project, so saving does not undo it. */}
+          <ClientForm key={detail.data.project_id} wsId={wsId} id={id} initial={detail.data} onDone={() => {}} />
+          <SquadSection wsId={wsId} client={detail.data} />
           <KeySection wsId={wsId} client={detail.data} />
           <FoldersSection wsId={wsId} client={detail.data} />
           <FilesSection wsId={wsId} client={detail.data} />
