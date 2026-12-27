@@ -18,6 +18,7 @@ import { socialApi } from "./social-api";
 import {
   brandSkill,
   DELIVERY_SKILL,
+  isOlderVideoAgent,
   isSameAgent,
   isSeoFlowOf,
   isSocialFlowOf,
@@ -111,7 +112,10 @@ export async function createClientTeam(client: ClientDetail, options: TeamOption
   const team: { role: RoleKey; name: string; id: string; env: Record<string, string> | null; isNew: boolean }[] = [];
   const specs = teamOf(client);
   for (const spec of specs) {
-    const found = existing.find((a) => a.name === spec.name) ?? existing.find((a) => isSameAgent(a.name, spec, client.name));
+    const found =
+      existing.find((a) => a.name === spec.name) ??
+      existing.find((a) => isSameAgent(a.name, spec, client.name)) ??
+      existing.find((a) => !a.archived_at && isOlderVideoAgent(a, spec, client.name));
     const label = `Agente ${found?.name ?? spec.name}`;
     if (found?.archived_at) {
       add(label, "failed", "está arquivado: restaure e rode de novo");

@@ -117,6 +117,16 @@ describe("createClientTeam", () => {
     expect(flows).toHaveLength(2);
   });
 
+  it("uses an older video editor of the client instead of creating another", async () => {
+    const editor = (name: string, brand: string) => ({ id: name, name, skills: [{ id: "s2", name: brand }], archived_at: null });
+    api.listAgents.mockResolvedValue([editor("social-media-video-editor-other", "brand-other"), editor("social-media-video-editor-ac", "brand-acme")]);
+    api.getAgentEnv.mockResolvedValue({ custom_env: {} });
+    const report = await createClientTeam(client, plain);
+    expect(api.createAgent.mock.calls.map(([input]) => input.name)).toEqual(["social-media-acme", "social-media-designer-acme"]);
+    expect(report.steps.map((s) => s.label)).toContain("Agente social-media-video-editor-ac");
+    expect(JSON.stringify(report)).not.toContain("editor-other");
+  });
+
   it("keeps going when one agent fails", async () => {
     api.createAgent.mockRejectedValueOnce(new Error("limite"));
     const report = await createClientTeam(client, options);
