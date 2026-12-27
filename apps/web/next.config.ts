@@ -42,6 +42,12 @@ const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
   // FORK: @multica/ext-agents holds the fork's UI.
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ext-agents"],
+  // FORK: proxy.ts buffers request bodies before forwarding /api to the backend,
+  // and Next cuts them at 10 MB by default, so bigger uploads (reels) failed with
+  // a 500. Matches maxUploadSize in server/internal/handler/file.go.
+  experimental: {
+    proxyClientMaxBodySize: "100mb",
+  },
   ...(allowedDevOrigins && allowedDevOrigins.length > 0
     ? { allowedDevOrigins }
     : {}),

@@ -34,7 +34,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` | Monta o botão flutuante de ajuda (o vídeo é um embed do YouTube) e preenche o espaço da lateral da issue |
 | `packages/views/issues/components/issue-detail.tsx` (+ `ext-issue-slot.tsx`, `index.ts`) | Espaço na lateral da issue, usado pela seção "Aprovação do cliente" |
-| `apps/web/next.config.ts` | `@multica/ext-agents` em `transpilePackages` |
+| `apps/web/next.config.ts` | `@multica/ext-agents` em `transpilePackages`; `proxyClientMaxBodySize` em 100 MB (o padrão de 10 MB do Next derrubava o envio de vídeos) |
 | `apps/web/app/globals.css` | `@source` do Tailwind para o pacote do fork |
 | `apps/web/package.json` | Dependência `@multica/ext-agents` |
 | `Dockerfile.web` | Copia o `package.json` de `packages/ext-agents` |
