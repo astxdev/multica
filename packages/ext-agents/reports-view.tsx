@@ -12,24 +12,13 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
 import { extKeys } from "./keys";
-import { durationLabel, reportsApi, summarize, usdLabel, type FlowReport, type Pricing } from "./reports-api";
-import { Empty, Section } from "./shared";
+import { durationLabel, reportsApi, summarize, tokensLabel, usdLabel, type FlowReport, type Pricing } from "./reports-api";
+import { Empty, Section, Stat } from "./shared";
 
 const PERIODS = [7, 30, 90];
 
-const compact = (n: number) => n.toLocaleString("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
 // "2026-12-25" -> "25/12", without going through a time zone.
 const dayLabel = (day: string) => day.split("-").reverse().slice(0, 2).join("/");
-
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="rounded-xl border border-surface-border p-4">
-      <p className="text-caption text-muted-foreground">{label}</p>
-      <p className="mt-1 text-title-lg font-semibold tracking-tight">{value}</p>
-      {hint && <p className="mt-1 text-caption text-muted-foreground">{hint}</p>}
-    </div>
-  );
-}
 
 function ErrorsByDay({ days }: { days: FlowReport["errors_by_day"] }) {
   const max = Math.max(1, ...days.map((d) => d.count));
@@ -83,7 +72,7 @@ export function FlowReportsView({ wsId, pricing }: { wsId: string; pricing: Pric
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Custo estimado" value={usdLabel(data.total.cost)} hint={`${data.total.runs} execuções`} />
-            <Stat label="Tokens" value={compact(data.total.tokens)} hint="entrada, saída e cache" />
+            <Stat label="Tokens" value={tokensLabel(data.total.tokens)} hint="entrada, saída e cache" />
             <Stat label="Tempo dos agentes" value={durationLabel(data.total.seconds)} />
             <Stat label="Erros" value={String(data.total.errors)} hint="contam também as tentativas refeitas" />
           </div>
@@ -92,7 +81,7 @@ export function FlowReportsView({ wsId, pricing }: { wsId: string; pricing: Pric
               Sem preço cadastrado, fora do custo: {data.unpriced.join(", ")}.
             </p>
           )}
-          <Section title="Por fluxo" description="Do mais caro para o mais barato. Loops e fluxos chamados contam no fluxo que foi iniciado.">
+          <Section title="Por fluxo" description="Do mais caro para o mais barato. Sub-tarefas, loops e fluxos chamados contam no fluxo que foi iniciado.">
             {data.rows.length === 0 && <Empty>Nada rodou neste período.</Empty>}
             {data.rows.length > 0 && (
               <div className="overflow-x-auto p-1">
@@ -123,7 +112,7 @@ export function FlowReportsView({ wsId, pricing }: { wsId: string; pricing: Pric
                           {row.failed > 0 && <span className="block text-caption text-destructive">{row.failed} falharam</span>}
                         </td>
                         <td className="p-2 text-right whitespace-nowrap">{usdLabel(row.cost)}</td>
-                        <td className="p-2 text-right">{compact(row.tokens)}</td>
+                        <td className="p-2 text-right">{tokensLabel(row.tokens)}</td>
                         <td className="p-2 text-right whitespace-nowrap">{durationLabel(row.agent_seconds)}</td>
                         <td className="p-2 text-right whitespace-nowrap">{row.completed > 0 ? durationLabel(row.avg_seconds) : "—"}</td>
                         <td className="p-2 text-right">{row.errors}</td>

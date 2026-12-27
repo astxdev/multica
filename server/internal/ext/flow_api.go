@@ -32,6 +32,7 @@ func (a *API) mountFlows(r chi.Router) {
 		r.Delete("/flow-credentials/{id}", a.deleteCredential)
 		r.Get("/flows", a.listFlows)
 		r.Get("/flow-reports", a.flowReport)
+		r.Get("/flow-costs", a.flowCosts)
 		r.Post("/flows", a.createFlow)
 		r.Get("/flows/{id}", a.getFlow)
 		r.Put("/flows/{id}", a.updateFlow)
