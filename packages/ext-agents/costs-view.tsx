@@ -46,6 +46,7 @@ function NodeRow({ node }: { node: NodeCost }) {
   const kind = nodeKind(node.type);
   const Icon = kind.icon;
   const models = [...new Set(node.models.map((m) => shortModel(m.model)))].join(", ");
+  const spenders = node.agents.map((a) => a.name).join(", ");
   return (
     <li>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="w-full space-y-2 p-3 text-left hover:bg-muted/50">
@@ -57,7 +58,7 @@ function NodeRow({ node }: { node: NodeCost }) {
           <span className="min-w-0 flex-1">
             <span className="block truncate text-body font-medium">{node.id || "Outras tarefas"}</span>
             <span className="block truncate text-caption text-muted-foreground">
-              {node.agent || kind.label || "Nó que saiu do fluxo"} · {models}
+              {spenders || node.agent || kind.label || "Nó que saiu do fluxo"} · {models}
             </span>
           </span>
           <span className="shrink-0 text-right tabular-nums">
@@ -75,6 +76,16 @@ function NodeRow({ node }: { node: NodeCost }) {
             {plural(node.tasks, "tarefa", "tarefas")} em {plural(node.runs, "execução", "execuções")} · média de{" "}
             {usdLabel(node.average)} por execução
           </p>
+          {node.agents.length > 1 && (
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-caption tabular-nums">
+              {node.agents.map((a) => (
+                <li key={a.name}>
+                  <span className="text-muted-foreground">{a.name}</span> {usdLabel(a.cost)}
+                  {node.cost > 0 && ` (${percentLabel(a.cost / node.cost)})`}
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="overflow-x-auto rounded-lg border border-surface-border">
             <table className="w-full text-caption tabular-nums">
               <thead>
@@ -89,8 +100,11 @@ function NodeRow({ node }: { node: NodeCost }) {
               </thead>
               <tbody>
                 {node.models.map((m) => (
-                  <tr key={`${m.provider}/${m.model}`} className="border-t border-surface-border text-right">
-                    <td className="p-2 text-left whitespace-nowrap">{m.model}</td>
+                  <tr key={`${m.agent}/${m.provider}/${m.model}`} className="border-t border-surface-border text-right">
+                    <td className="p-2 text-left whitespace-nowrap">
+                      {m.model}
+                      {node.agents.length > 1 && <span className="block text-muted-foreground">{m.agent}</span>}
+                    </td>
                     <td className="p-2">{tokensLabel(m.input)}</td>
                     <td className="p-2">{tokensLabel(m.output)}</td>
                     <td className="p-2">{tokensLabel(m.cacheRead)}</td>
@@ -201,7 +215,7 @@ export function FlowCostsView({ wsId, pricing }: { wsId: string; pricing: Pricin
           )}
           <Section
             title="Custo por nó"
-            description="Abra um fluxo para ver cada nó. As sub-tarefas contam no nó que as criou. Só modelos de IA: ElevenLabs, Higgsfield e Pexels não entram."
+            description="Abra um fluxo para ver cada nó. Sub-tarefas contam no nó que as criou, e o que um nó pede nelas por comentário conta nele. Só modelos de IA: ElevenLabs, Higgsfield e Pexels não entram."
           >
             {data.flows.length === 0 && <Empty>Nada consumiu tokens neste período.</Empty>}
             {data.flows.map((line) => (

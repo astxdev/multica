@@ -25,7 +25,7 @@ func TestFlowCostsPerNode(t *testing.T) {
 		_, _ = s.pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = ANY($1)`, issues)
 	})
 
-	draft := `{"nodes":[{"id":"a","type":"agent"},{"id":"laco","type":"loop"},{"id":"corpo","type":"agent"},{"id":"chama","type":"subflow"}]}`
+	draft := `{"nodes":[{"id":"a","type":"agent"},{"id":"laco","type":"loop"},{"id":"corpo","type":"agent"},{"id":"chama","type":"subflow"},{"id":"agenda","type":"comment_children"}]}`
 	s.seedRows(`INSERT INTO ext_flow (id, workspace_id, name, draft, created_by) VALUES ($1, $2, 'Custos', $3, $1)`, flow, s.ws, draft)
 	s.seedRows(`INSERT INTO ext_flow (id, workspace_id, name, draft, created_by) VALUES ($1, $2, 'Chamado', '{}', $1)`, called, s.ws)
 	s.seedRows(`INSERT INTO ext_flow_run (id, workspace_id, flow_id, status, trigger, current_node, input, created_by, graph)
@@ -72,6 +72,24 @@ func TestFlowCostsPerNode(t *testing.T) {
 	work(body, 10)
 	work(inCalled, 7)
 
+	// Tasks a comment started on the article: the flow's comment counts on the
+	// node that commented, a person's stays on the node that opened the issue.
+	scheduleStep, writer := uuid.New(), uuid.New()
+	step(scheduleStep, run, "agenda", nil)
+	s.seedRows(`INSERT INTO agent (id, workspace_id, name, runtime_mode, owner_id) VALUES ($1, $2, 'redator', 'local', $1)`, writer, s.ws)
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM comment WHERE workspace_id = $1`, s.ws)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, writer)
+	})
+	commented := func(content string, output int) {
+		comment, task := uuid.New(), uuid.New()
+		s.seedRows(`INSERT INTO comment (id, workspace_id, issue_id, author_type, author_id, content) VALUES ($1, $2, $3, 'member', $1, $4)`, comment, s.ws, article, content)
+		s.seedRows(`INSERT INTO agent_task_queue (id, agent_id, runtime_id, issue_id, status, trigger_comment_id) VALUES ($1, $2, $2, $3, 'completed', $4)`, task, writer, article, comment)
+		s.seedRows(`INSERT INTO task_usage (task_id, provider, model, output_tokens) VALUES ($1, 'claude', 'grande', $2)`, task, output)
+	}
+	commented("agende este artigo\n\n<!-- flow-step:"+scheduleStep.String()+" -->", 500)
+	commented("ajuste o título", 3)
+
 	res := s.request((&API{DB: s.pool}).flowCosts, http.MethodGet, "")
 	if res.Code != http.StatusOK {
 		t.Fatalf("costs: %d %s", res.Code, res.Body.String())
@@ -85,6 +103,7 @@ func TestFlowCostsPerNode(t *testing.T) {
 				Node  string `json:"node_id"`
 				Tasks int
 				Usage []struct {
+					Agent  string
 					Model  string
 					Output int `json:"output_tokens"`
 				}
@@ -94,19 +113,23 @@ func TestFlowCostsPerNode(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Flows) != 1 || out.Flows[0].Name != "Custos" || len(out.Flows[0].Nodes) != 4 || len(out.Flows[0].Runs) != 1 {
+	if len(out.Flows) != 1 || out.Flows[0].Name != "Custos" || len(out.Flows[0].Nodes) != 5 || len(out.Flows[0].Runs) != 1 {
 		t.Fatalf("flows: %s", res.Body.String())
 	}
 	got := map[string][2]int{}
+	byWriter := map[string]int{}
 	for _, st := range out.Flows[0].Steps {
 		total := 0
 		for _, u := range st.Usage {
 			total += u.Output
+			if u.Agent == "redator" {
+				byWriter[st.Node] += u.Output
+			}
 		}
 		got[st.Node] = [2]int{st.Tasks, total}
 	}
 	// Tasks and output tokens per node.
-	want := map[string][2]int{"a": {2, 1102}, "corpo": {1, 11}, "chama": {1, 8}}
+	want := map[string][2]int{"a": {3, 1105}, "corpo": {1, 11}, "chama": {1, 8}, "agenda": {1, 500}}
 	if len(got) != len(want) {
 		t.Fatalf("nodes: %v", got)
 	}
@@ -114,6 +137,10 @@ func TestFlowCostsPerNode(t *testing.T) {
 		if got[node] != w {
 			t.Fatalf("node %s: %v, want %v", node, got[node], w)
 		}
+	}
+
+	if len(byWriter) != 2 || byWriter["agenda"] != 500 || byWriter["a"] != 3 {
+		t.Fatalf("by agent: %v", byWriter)
 	}
 
 	// The report of the flow counts the same tasks.
@@ -137,7 +164,7 @@ func TestFlowCostsPerNode(t *testing.T) {
 			}
 		}
 	}
-	if total != 1121 {
+	if total != 1624 {
 		t.Fatalf("report total %d: %s", total, res.Body.String())
 	}
 }

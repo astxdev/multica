@@ -9,9 +9,12 @@
 import { z } from "zod";
 import { api } from "@multica/core/api";
 import { parseWithFallback } from "@multica/core/api/schema";
-import { usageSchema, type Pricing, type ReportUsage } from "./reports-api";
+import { usageSchema, type Pricing } from "./reports-api";
 
 const count = z.coerce.number().default(0);
+
+// The same row as the report, plus who used the tokens.
+const nodeUsageSchema = usageSchema.extend({ agent: z.string().catch("") });
 
 const flowSchema = z.object({
   flow_id: z.string(),
@@ -20,7 +23,7 @@ const flowSchema = z.object({
   nodes: z.array(z.object({ id: z.string().catch(""), type: z.string().catch(""), agent: z.string().catch("") })).default([]),
   runs: z.array(z.object({ id: z.string(), created_at: z.string() })).default([]),
   steps: z
-    .array(z.object({ run_id: z.string(), node_id: z.string().default(""), tasks: count, usage: z.array(usageSchema).default([]) }))
+    .array(z.object({ run_id: z.string(), node_id: z.string().default(""), tasks: count, usage: z.array(nodeUsageSchema).default([]) }))
     .default([]),
 });
 
@@ -39,6 +42,8 @@ export const costsApi = {
 };
 
 export interface ModelCost {
+  /** Agent that used the model, "" when it no longer exists. */
+  agent: string;
   model: string;
   provider: string;
   input: number;
@@ -51,7 +56,10 @@ export interface ModelCost {
 export interface NodeCost {
   id: string;
   type: string;
+  /** Agent set on the node; a node may spend through others, listed in `agents`. */
   agent: string;
+  /** Who spent in the node, the most expensive first. */
+  agents: { name: string; cost: number }[];
   cost: number;
   tokens: number;
   tasks: number;
@@ -67,11 +75,11 @@ export interface NodeCost {
 const tokensOf = (m: ModelCost) => m.input + m.output + m.cacheRead + m.cacheWrite;
 const sumOf = <T>(items: T[], value: (item: T) => number) => items.reduce((sum, item) => sum + value(item), 0);
 
-/** Adds one usage row to the line of its model. */
-function addUsage(models: Map<string, ModelCost>, usage: ReportUsage, pricing: Pricing) {
-  const key = `${usage.provider}/${usage.model}`;
+/** Adds one usage row to the line of its agent and model. */
+function addUsage(models: Map<string, ModelCost>, usage: z.output<typeof nodeUsageSchema>, pricing: Pricing) {
+  const key = `${usage.agent}/${usage.provider}/${usage.model}`;
   const line = models.get(key) ?? {
-    model: usage.model, provider: usage.provider, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0,
+    agent: usage.agent, model: usage.model, provider: usage.provider, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0,
   };
   line.input += usage.input_tokens;
   line.output += usage.output_tokens;
@@ -79,6 +87,13 @@ function addUsage(models: Map<string, ModelCost>, usage: ReportUsage, pricing: P
   line.cacheWrite += usage.cache_write_tokens;
   line.cost += pricing.estimate(usage);
   models.set(key, line);
+}
+
+/** Cost per agent of a node, the most expensive first. */
+function byAgent(models: ModelCost[]) {
+  const agents = new Map<string, number>();
+  for (const m of models) if (m.agent !== "") agents.set(m.agent, (agents.get(m.agent) ?? 0) + m.cost);
+  return [...agents].map(([name, cost]) => ({ name, cost })).sort((a, b) => b.cost - a.cost);
 }
 
 /**
@@ -105,7 +120,7 @@ export function summarizeFlow(flow: CostsFlow, pricing: Pricing, runId = "") {
     const known = flow.nodes.find((n) => n.id === id);
     const cost = sumOf(models, (m) => m.cost);
     return {
-      id, type: known?.type ?? "", agent: known?.agent ?? "", cost, tokens: sumOf(models, tokensOf),
+      id, type: known?.type ?? "", agent: known?.agent ?? "", agents: byAgent(models), cost, tokens: sumOf(models, tokensOf),
       tasks: node.tasks, runs: node.runs.size, average: cost / node.runs.size, models,
     };
   });
