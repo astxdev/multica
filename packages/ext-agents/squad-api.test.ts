@@ -22,6 +22,8 @@ const client: ClientDetail = {
   folders: [], files: [], catalog: [],
 };
 const options = { runtimeId: "r1", env: { PEXELS_API_KEY: "p" } };
+/** No optional variables, for the cases about what stays untouched. */
+const plain = { ...options, env: {} };
 const agentNames = ["social-media-acme", "social-media-designer-acme", "social-video-acme"];
 
 beforeEach(() => {
@@ -50,7 +52,7 @@ describe("createClientTeam", () => {
     api.listSkills.mockResolvedValue([{ id: "s1", name: "entrega-multica" }, { id: "s2", name: "brand-acme" }]);
     api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1", name: "entrega-multica" }], archived_at: null })));
     api.getAgentEnv.mockResolvedValue({ custom_env: { ASTX_INGEST_KEY: "mcli_old", ASTX_BRAND_URL: "h/api/ext-brand/brand-assets" } });
-    const report = await createClientTeam({ ...client, project_id: "p1", has_key: true }, options);
+    const report = await createClientTeam({ ...client, project_id: "p1", has_key: true }, plain);
     expect(report.steps.every((s) => s.status === "existing")).toBe(true);
     for (const write of [api.createProject, api.createSkill, api.createAgent, api.setAgentSkills, api.updateAgentEnv, api.extRequest]) {
       expect(write).not.toHaveBeenCalled();
@@ -61,10 +63,10 @@ describe("createClientTeam", () => {
     api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1", name: "entrega-multica" }], archived_at: null })));
     api.getAgentEnv.mockResolvedValue({ custom_env: { OTHER: "1", ASTX_INGEST_URL: "old" } });
     const withKey = { ...client, project_id: "p1", has_key: true };
-    const refused = await createClientTeam(withKey, options);
+    const refused = await createClientTeam(withKey, plain);
     expect(refused.steps.at(-1)?.status).toBe("failed");
     expect(api.updateAgentEnv).not.toHaveBeenCalled();
-    await createClientTeam(withKey, { ...options, replaceKey: true });
+    await createClientTeam(withKey, { ...plain, replaceKey: true });
     expect(api.updateAgentEnv).toHaveBeenCalledWith("social-media-acme", { custom_env: { OTHER: "1", ASTX_BRAND_URL: "u", ASTX_INGEST_KEY: "mcli_new" } });
   });
 
@@ -72,9 +74,9 @@ describe("createClientTeam", () => {
     const url = "h/api/ext-brand/brand-assets";
     api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1", name: "entrega-multica" }], archived_at: null })));
     api.getAgentEnv.mockResolvedValue({ custom_env: { ASTX_INGEST_KEY: "mcli_old", ASTX_BRAND_URL: url } });
-    await createClientTeam({ ...client, project_id: "p1", has_key: true, services: ["social_media", "website"] }, options);
+    await createClientTeam({ ...client, project_id: "p1", has_key: true, services: ["social_media", "website"] }, plain);
     expect(api.updateAgentEnv).toHaveBeenCalledTimes(1);
-    expect(api.updateAgentEnv).toHaveBeenCalledWith("website-acme", { custom_env: { PEXELS_API_KEY: "p", ASTX_BRAND_URL: url, ASTX_INGEST_KEY: "mcli_old" } });
+    expect(api.updateAgentEnv).toHaveBeenCalledWith("website-acme", { custom_env: { ASTX_BRAND_URL: url, ASTX_INGEST_KEY: "mcli_old" } });
     expect(api.extRequest).not.toHaveBeenCalledWith("/clients/c1/key", expect.anything());
   });
 
@@ -85,6 +87,34 @@ describe("createClientTeam", () => {
     expect(api.getAgentEnv).not.toHaveBeenCalled();
     expect(api.updateAgentEnv).toHaveBeenCalledTimes(1);
     expect(report.warnings.join(" ")).toContain("plataforma antiga");
+  });
+
+  it("adds the optional variables to existing social agents that lack them", async () => {
+    const url = "h/api/ext-brand/brand-assets";
+    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1", name: "entrega-multica" }], archived_at: null })));
+    api.getAgentEnv.mockResolvedValue({ custom_env: { ASTX_INGEST_KEY: "mcli_old", ASTX_BRAND_URL: url } });
+    await createClientTeam({ ...client, project_id: "p1", has_key: true }, options);
+    expect(api.updateAgentEnv).toHaveBeenCalledTimes(3);
+    expect(api.updateAgentEnv).toHaveBeenCalledWith("social-video-acme", { custom_env: { ASTX_INGEST_KEY: "mcli_old", ASTX_BRAND_URL: url, PEXELS_API_KEY: "p" } });
+  });
+
+  it("creates the standard flows as drafts, once", async () => {
+    const flows: { id: string; name: string; draft: { nodes: []; edges: [] } }[] = [];
+    api.extRequest.mockImplementation(async (path: string, init?: { method?: string; body?: { name: string } }) => {
+      if (path.endsWith("/key")) return { key: "mcli_new", brand_url: "u" };
+      if (path === "/flows" && init?.method === "POST") {
+        flows.push({ id: `f${flows.length}`, name: init.body?.name ?? "", draft: { nodes: [], edges: [] } });
+        return { id: flows.at(-1)?.id };
+      }
+      return path === "/flows" ? flows : [];
+    });
+    const both = { ...client, services: ["social_media", "seo"] };
+    const first = await createClientTeam(both, { ...plain, flows: true });
+    expect(flows.map((f) => f.name)).toEqual(["Social Media | ACME", "SEO | ACME"]);
+    expect(first.steps.filter((s) => s.label.startsWith("Fluxo")).map((s) => s.status)).toEqual(["created", "created"]);
+    const second = await createClientTeam(both, { ...plain, flows: true });
+    expect(second.steps.filter((s) => s.label.startsWith("Fluxo")).map((s) => s.status)).toEqual(["existing", "existing"]);
+    expect(flows).toHaveLength(2);
   });
 
   it("keeps going when one agent fails", async () => {

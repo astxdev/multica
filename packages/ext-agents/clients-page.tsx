@@ -11,7 +11,7 @@
  */
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -24,6 +24,7 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { clientsApi, type ClientDetail, type ClientInput, type ClientKey } from "./clients-api";
 import { extKeys } from "./keys";
 import { Empty, Section, useExtMutation } from "./shared";
+import { TEAM_SERVICES } from "./squad-plan";
 import { SquadSection } from "./squad-section";
 
 const SERVICES = [
@@ -46,10 +47,26 @@ const EMPTY_INPUT: ClientInput = {
 export function ExtClientsPage({ wsId }: { wsId: string }) {
   // "" shows the list, "new" an empty record.
   const [selected, setSelected] = useState("");
+  // Set when a save marks a new service: the record then creates its team.
+  const [autoTeam, setAutoTeam] = useState("");
+  const clearAutoTeam = useCallback(() => setAutoTeam(""), []);
   const clients = useQuery({ queryKey: extKeys.clients(wsId), queryFn: clientsApi.list, retry: false });
 
   if (selected !== "") {
-    return <ClientScreen key={selected} wsId={wsId} id={selected === "new" ? "" : selected} onBack={() => setSelected("")} />;
+    return (
+      <ClientScreen
+        key={selected}
+        wsId={wsId}
+        id={selected === "new" ? "" : selected}
+        autoRun={autoTeam === selected}
+        onAutoRun={clearAutoTeam}
+        onSaved={(id, newService) => {
+          if (newService) setAutoTeam(id);
+          if (selected === "new") setSelected(newService ? id : "");
+        }}
+        onBack={() => setSelected("")}
+      />
+    );
   }
   if (clients.isError) return <Empty>Os clientes estão disponíveis para donos e administradores do workspace.</Empty>;
   return (
@@ -74,17 +91,26 @@ export function ExtClientsPage({ wsId }: { wsId: string }) {
   );
 }
 
-function ClientScreen({ wsId, id, onBack }: { wsId: string; id: string; onBack: () => void }) {
+type ClientScreenProps = {
+  wsId: string;
+  id: string;
+  autoRun: boolean;
+  onAutoRun: () => void;
+  onSaved: (id: string, newService: boolean) => void;
+  onBack: () => void;
+};
+
+function ClientScreen({ wsId, id, autoRun, onAutoRun, onSaved, onBack }: ClientScreenProps) {
   const detail = useQuery({ queryKey: extKeys.client(wsId, id), queryFn: () => clientsApi.get(id), enabled: id !== "" });
   return (
     <div className="space-y-8">
       <Button size="sm" variant="outline" onClick={onBack}>Voltar</Button>
-      {id === "" && <ClientForm wsId={wsId} id="" initial={EMPTY_INPUT} onDone={onBack} />}
+      {id === "" && <ClientForm wsId={wsId} id="" initial={EMPTY_INPUT} onDone={onSaved} />}
       {detail.data && (
         <>
           {/* Remounts when the team action links a project, so saving does not undo it. */}
-          <ClientForm key={detail.data.project_id} wsId={wsId} id={id} initial={detail.data} onDone={() => {}} />
-          <SquadSection wsId={wsId} client={detail.data} />
+          <ClientForm key={detail.data.project_id} wsId={wsId} id={id} initial={detail.data} onDone={onSaved} />
+          <SquadSection wsId={wsId} client={detail.data} autoRun={autoRun} onAutoRun={onAutoRun} />
           <KeySection wsId={wsId} client={detail.data} />
           <FoldersSection wsId={wsId} client={detail.data} />
           <FilesSection wsId={wsId} client={detail.data} />
@@ -105,13 +131,28 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ClientForm({ wsId, id, initial, onDone }: { wsId: string; id: string; initial: ClientInput; onDone: () => void }) {
+type ClientFormProps = {
+  wsId: string;
+  id: string;
+  initial: ClientInput;
+  onDone: (id: string, newService: boolean) => void;
+};
+
+function ClientForm({ wsId, id, initial, onDone }: ClientFormProps) {
   const [form, setForm] = useState(initial);
   // Lists are edited as text: one entry per line.
   const [rules, setRules] = useState(initial.brand.rules.join("\n"));
   const [colors, setColors] = useState(initial.brand.palette.map((c) => c.hex).join(" "));
   const projects = useQuery(projectListOptions(wsId)).data ?? [];
-  const save = useExtMutation(wsId, clientsApi.save);
+  // Services saved before this edit: marking another one creates its team.
+  const [saved, setSaved] = useState(initial.services);
+  const save = useExtMutation(wsId, async (input: { id: string; data: ClientInput }) => {
+    const savedId = await clientsApi.save(input);
+    const newService = input.data.services.some((s) => TEAM_SERVICES.includes(s) && !saved.includes(s));
+    setSaved(input.data.services);
+    toast.success("Cliente salvo");
+    onDone(savedId, newService && savedId !== "");
+  });
   const brand = (key: "segment" | "site" | "tagline" | "fonts" | "voice" | "figma_url" | "figma_page", label: string) => (
     <Field label={label}>
       <Input value={form.brand[key]} onChange={(e) => setForm({ ...form, brand: { ...form.brand, [key]: e.target.value } })} />
@@ -131,7 +172,7 @@ function ClientForm({ wsId, id, initial, onDone }: { wsId: string; id: string; i
       catalog_style: form.catalog_style,
       brand: { ...form.brand, palette, rules: rules.split("\n") },
     };
-    save.mutate({ id, data }, { onSuccess: () => { toast.success("Cliente salvo"); onDone(); } });
+    save.mutate({ id, data });
   };
   return (
     <form className="space-y-4" onSubmit={submit}>

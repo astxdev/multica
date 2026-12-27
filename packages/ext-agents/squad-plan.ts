@@ -1,6 +1,6 @@
 /**
  * @file squad-plan.ts
- * @description Pure rules of a client's agent team: names, instructions, brand skill and flows.
+ * @description Pure rules of a client's agent team: names, instructions and brand skill.
  *
  * Responsibility: everything the "create client team" action decides without
  * talking to the server. Agent-facing copy is pt-BR.
@@ -10,7 +10,6 @@
  * const team = teamOf(client) // social-media-<slug>, ...
  */
 import type { ClientDetail, ClientRecord } from "./clients-api";
-import type { FlowGraph } from "./flows-api";
 
 /** Skill every team agent needs: how to deliver inside Multica. */
 export const DELIVERY_SKILL = "entrega-multica";
@@ -196,7 +195,7 @@ export function brandSkill(client: ClientDetail): { name: string; description: s
 
 /**
  * Whether an existing agent is this one. Older agents keep the accents and drop
- * the "[tag]" of the client name, such as seo-writer-maví for "Maví [wrk]".
+ * the "[tag]" of the client name, such as seo-writer-café for "Café [wrk]".
  */
 export function isSameAgent(agentName: string, spec: Pick<AgentSpec, "name" | "role">, clientName: string): boolean {
   const found = slugOf(agentName);
@@ -210,131 +209,10 @@ export function isSeoFlowOf(flowName: string, clientName: string): boolean {
   return flow === `seo-${client}` || flow === `seo-${slugOf(clientName)}` || flow.startsWith(`${client}-seo`);
 }
 
-/** The SEO flow: an analyst opens one sub-issue per article and the writer takes each. */
-export function seoFlow(input: { client: string; projectId: string; analystId: string; writer: { id: string; name: string } }): FlowGraph {
-  const { client, projectId, analystId, writer } = input;
-  const position = (x: number) => ({ x, y: 150 });
-  return {
-    nodes: [
-      { id: "inicio", type: "trigger", position: position(0) },
-      {
-        id: "analista_de_seo",
-        type: "agent",
-        agent_id: analystId,
-        position: position(300),
-        prompt: [
-          `Você decide a pauta de artigos do blog de ${client}. Levante as palavras-chave e defina o tema e o contexto de cada artigo.`,
-          "Orientação extra do gatilho, se houver (pode estar vazia): {{entrada}}",
-          "Crie EXATAMENTE 5 artigos. Para CADA um, crie uma sub-issue DESTA issue (a issue em que você está rodando agora), com o comando:",
-          `multica issue create --parent <id desta issue> --assignee "${writer.name}" --project ${projectId} --title "<título sugerido>" --description "<palavra-chave principal, palavras-chave secundárias, volume de busca, intenção de busca, contexto do tema e o roteiro (H2/H3) do artigo>"`,
-          "Não use aspas duplas dentro do título nem da descrição.",
-          "Use sempre --parent com o id desta issue: sem isso o fluxo não encontra os artigos. Não crie nenhuma issue fora dela.",
-          "No fim, responda só com um resumo: quantos artigos criou e o título de cada um.",
-        ].join("\n\n"),
-      },
-      {
-        id: "escrever_artigos",
-        type: "comment_children",
-        field: "analista_de_seo",
-        agent_id: writer.id,
-        position: position(600),
-        prompt:
-          "Escreva o artigo desta issue seguindo a marca e entregue em um comentário. Se as credenciais do CMS estiverem no seu ambiente, agende para a próxima data que ainda não tiver artigo agendado; se não, avise a equipe. Deixe a issue em in_review_internal.",
-      },
-      { id: "fim", type: "output", position: position(900) },
-    ],
-    edges: [
-      { source: "inicio", target: "analista_de_seo" },
-      { source: "analista_de_seo", target: "escrever_artigos" },
-      { source: "escrever_artigos", target: "fim" },
-    ],
-  };
-}
-
-/** Which role an agent name belongs to; designer and video before the shorter prefix. */
-export function roleOfAgent(name: string): RoleKey | null {
-  if (name.startsWith("social-media-designer-")) return "social-media-designer";
-  // Older teams named the video agent "video editor".
-  if (name.startsWith("social-video-") || name.startsWith("social-media-video-editor-")) return "social-video";
-  return name.startsWith("social-media-") ? "social-media" : null;
-}
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Spellings of the model client's name likely to appear in prompts, longest first. */
-function namesOf(name: string): string[] {
-  const clean = name.replace(/\[.*?\]/g, "").trim();
-  const words = clean.split(/\s+/);
-  return [...new Set([name, clean, words.slice(0, 2).join(" "), words[0] ?? ""])].filter((n) => n.length > 3);
-}
-
-export type FlowCopyInput = {
-  draft: FlowGraph;
-  agents: { id: string; name: string }[];
-  /** New agent id per role. */
-  team: Partial<Record<RoleKey, string>>;
-  model: { name: string; projectId: string };
-  client: ClientDetail;
-  projectId: string;
-};
-
-/**
- * Copies a flow to another client: agents, project id, name, file prefix and
- * profile node. What it cannot rewrite safely is listed for a person to review.
- *
- * @returns The new draft and the warnings
- */
-export function copyFlow({ draft, agents, team, model, client, projectId }: FlowCopyInput): { draft: FlowGraph; warnings: string[] } {
-  const slug = slugOf(client.name);
-  const modelSlug = slugOf(model.name);
-  const warnings: string[] = [];
-  const names = namesOf(model.name);
-
-  const rewrite = (text: string) => {
-    let out = model.projectId ? text.split(model.projectId).join(projectId) : text;
-    out = out.replace(new RegExp(`(brand|reel|design)-${escapeRegExp(modelSlug.split("-")[0] ?? modelSlug)}[a-z-]*?(?=-AAAA|[^a-z-]|$)`, "g"),
-      (_match, kind: string) => `${kind}-${slug}`);
-    // "agência ASTX" and "Radar ASTX" name the agency, not the model client.
-    for (const name of names) {
-      out = out.replace(new RegExp(`(?<!agência |Radar |[\\p{L}\\p{N}-])${escapeRegExp(name)}(?![\\p{L}\\p{N}-])`, "gu"), client.name);
-    }
-    return out;
-  };
-
-  // The model's profile (audience, themes, voice) never carries over: it is rebuilt from the record.
-  const profile = JSON.stringify(
-    {
-      marca: [client.name, client.brand.segment, client.brand.tagline].filter(Boolean).join(". "),
-      tom_de_voz: client.brand.voice || "PREENCHER",
-      publico: "PREENCHER",
-      pilares: ["PREENCHER"],
-      evitar: client.brand.rules.filter((rule) => rule.trim()),
-      cta: "PREENCHER",
-    },
-    null,
-    2,
-  );
-
-  const nodes = draft.nodes.map((node) => {
-    const next = { ...node };
-    if (node.agent_id) {
-      const agent = agents.find((a) => a.id === node.agent_id);
-      const role = agent ? roleOfAgent(agent.name) : null;
-      const replacement = role ? team[role] : undefined;
-      if (replacement) next.agent_id = replacement;
-      else warnings.push(`Nó "${node.id}": continua com o agente ${agent?.name ?? node.agent_id}.`);
-    }
-    if (node.id === "perfil") next.prompt = profile;
-    else if (node.prompt !== undefined) next.prompt = rewrite(node.prompt);
-    if (node.value !== undefined) next.value = rewrite(node.value);
-    return next;
-  });
-
-  for (const node of nodes) {
-    const text = `${node.prompt ?? ""}\n${node.value ?? ""}`;
-    const left = names.filter((n) => n !== client.name && !client.name.includes(n) && new RegExp(`(?<!agência |Radar )${escapeRegExp(n)}`, "i").test(text));
-    if (left.length) warnings.push(`Nó "${node.id}": ainda cita ${left[0]}.`);
-  }
-  warnings.push("Antes de publicar: preencha o nó perfil e revise os demais passos, que ainda descrevem o ramo e o catálogo do cliente modelo.");
-  return { draft: { ...draft, nodes }, warnings };
+/** Same for social media: "Social Media | Padaria Sol V1.3" belongs to "Padaria Sol Nascente". */
+export function isSocialFlowOf(flowName: string, clientName: string): boolean {
+  const flow = slugOf(flowName);
+  if (!flow.startsWith("social-media-")) return false;
+  const owner = flow.slice("social-media-".length).replace(/-v\d.*$/, "");
+  return owner.length > 2 && `${slugOf(clientName)}-`.startsWith(`${owner}-`);
 }
