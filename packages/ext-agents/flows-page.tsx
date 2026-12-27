@@ -13,6 +13,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Workflow } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import { FlowCostsView } from "./costs-view";
 import type { Pricing } from "./reports-api";
 import { FlowReportsView } from "./reports-view";
 import { extApi } from "./api";
@@ -48,7 +49,7 @@ export function useExtNavItems(wsId: string) {
  * Body of the flows page, below its header.
  *
  * @param props.wsId - Current workspace id
- * @param props.pricing - The app's model prices, for the reports
+ * @param props.pricing - The app's model prices, for the reports and costs
  */
 export function ExtFlowsPage({ wsId, pricing }: { wsId: string; pricing: Pricing }) {
   const config = useExtConfig(wsId);
@@ -61,12 +62,16 @@ export function ExtFlowsPage({ wsId, pricing }: { wsId: string; pricing: Pricing
       <TabsList>
         <TabsTrigger value="flows">Fluxos</TabsTrigger>
         <TabsTrigger value="reports">Relatórios</TabsTrigger>
+        <TabsTrigger value="costs">Custos</TabsTrigger>
       </TabsList>
       <TabsContent value="flows">
         <FlowsTab wsId={wsId} />
       </TabsContent>
       <TabsContent value="reports">
         <FlowReportsView wsId={wsId} pricing={pricing} />
+      </TabsContent>
+      <TabsContent value="costs">
+        <FlowCostsView wsId={wsId} pricing={pricing} />
       </TabsContent>
     </Tabs>
   );

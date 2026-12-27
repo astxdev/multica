@@ -12,7 +12,7 @@ import { parseWithFallback } from "@multica/core/api/schema";
 
 const count = z.coerce.number().default(0);
 
-const usageSchema = z.object({
+export const usageSchema = z.object({
   provider: z.string().default(""),
   model: z.string().default(""),
   input_tokens: count,
@@ -99,6 +99,11 @@ export function summarize(report: FlowReport, pricing: Pricing) {
     { cost: 0, tokens: 0, seconds: 0, runs: 0, errors: 0 },
   );
   return { rows, total, unpriced: [...unpriced].sort() };
+}
+
+/** @param n - A token count. @returns It in short form, e.g. "4,2 mi". */
+export function tokensLabel(n: number): string {
+  return n.toLocaleString("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
 }
 
 /** @param seconds - A duration. @returns It in the largest two units, e.g. "2 h 5 min". */

@@ -51,6 +51,16 @@ export function Section(props: {
   );
 }
 
+export function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="rounded-xl border border-surface-border p-4">
+      <p className="text-caption text-muted-foreground">{label}</p>
+      <p className="mt-1 text-title-lg font-semibold tracking-tight">{value}</p>
+      {hint && <p className="mt-1 text-caption text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="p-4 text-body text-muted-foreground">{children}</p>;
 }

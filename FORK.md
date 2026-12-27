@@ -103,6 +103,10 @@ docker compose -f docker-compose.selfhost.yml \
 
 4. No app web, em Configurações > Modelos e limites, cadastre os modelos usando como "ID no gateway" o `model_name` do LiteLLM. A aba só aparece para owner/admin.
 
+## Custo por nó dos fluxos
+
+A aba "Custos" de `/flows` (`GET /api/ext/flow-costs`) mostra tokens e custo por fluxo, nó, execução e modelo. A tarefa de um agente conta no nó que abriu a issue, inclusive as sub-issues criadas a partir dela; o passo de um fluxo chamado conta no nó que o chamou. A aba "Relatórios" usa a mesma regra. O valor é uma estimativa pela tabela de preços do app quando o runtime não informa o custo, e não inclui serviços fora dos modelos (ElevenLabs, Higgsfield, Pexels).
+
 ## Limitações conhecidas
 
 - Só agentes com runtime Claude Code usam o gateway.

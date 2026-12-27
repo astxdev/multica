@@ -6,6 +6,41 @@ import (
 	"strconv"
 )
 
+// periodCTE is the start of the last $2 days. It starts at midnight in São
+// Paulo, so the days of the chart are whole ones.
+const periodCTE = `since AS (
+	SELECT (date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') - make_interval(days => $2 - 1))
+	       AT TIME ZONE 'America/Sao_Paulo' AS at)`
+
+// flowIssuesCTE lists the issues each flow of workspace $1 paid for: the one of
+// every step and the ones agents opened under it, unless those are steps of
+// their own. The query using it must start with WITH RECURSIVE.
+const flowIssuesCTE = `issues AS (
+	SELECT issue_id, flow_id, run_id, node_id, 0 AS depth FROM ext_flow_task_issue WHERE workspace_id = $1
+	UNION ALL
+	SELECT c.id, i.flow_id, i.run_id, i.node_id, i.depth + 1
+	FROM issues i JOIN issue c ON c.parent_issue_id = i.issue_id AND c.workspace_id = $1
+	WHERE i.depth < 5 AND NOT EXISTS (SELECT 1 FROM ext_flow_task_issue x WHERE x.issue_id = c.id))`
+
+// usageSums adds up task_usage rows aliased u. The uncosted columns are the
+// tokens without a price from the provider: only they are estimated.
+const usageSums = `sum(u.input_tokens) AS input_tokens, sum(u.output_tokens) AS output_tokens,
+	sum(u.cache_read_tokens) AS cache_read_tokens, sum(u.cache_write_tokens) AS cache_write_tokens,
+	COALESCE(sum(u.cost_usd_ticks), 0) AS cost_usd_ticks,
+	COALESCE(sum(u.input_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_input_tokens,
+	COALESCE(sum(u.output_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_output_tokens,
+	COALESCE(sum(u.cache_read_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_cache_read_tokens,
+	COALESCE(sum(u.cache_write_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_cache_write_tokens`
+
+// periodDays reads ?days=, which defaults to a week and goes up to a year.
+func periodDays(r *http.Request) int {
+	days, err := strconv.Atoi(r.URL.Query().Get("days"))
+	if err != nil || days < 1 || days > 365 {
+		return 7
+	}
+	return days
+}
+
 // flowReport answers GET /flow-reports?days=N with what each flow of the
 // workspace ran, spent and got wrong in the period. Money is not computed
 // here: the app prices token usage with its own table, so usage goes out per
@@ -15,17 +50,10 @@ func (a *API) flowReport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	days, err := strconv.Atoi(r.URL.Query().Get("days"))
-	if err != nil || days < 1 || days > 365 {
-		days = 7
-	}
+	days := periodDays(r)
 	var out []byte
-	// The period starts at midnight in São Paulo, so the days of the chart are
-	// whole ones.
 	if err := a.DB.QueryRow(r.Context(), `
-		WITH since AS (
-		  SELECT (date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') - make_interval(days => $2 - 1))
-		         AT TIME ZONE 'America/Sao_Paulo' AS at),
+		WITH RECURSIVE `+periodCTE+`, `+flowIssuesCTE+`,
 		runs AS (
 		  SELECT flow_id, count(*) AS runs,
 		         count(*) FILTER (WHERE status = 'completed') AS completed,
@@ -36,23 +64,15 @@ func (a *API) flowReport(w http.ResponseWriter, r *http.Request) {
 		  GROUP BY flow_id),
 		tasks AS (
 		  SELECT i.flow_id, t.id, t.started_at, t.completed_at
-		  FROM ext_flow_task_issue i
+		  FROM issues i
 		  JOIN agent_task_queue t ON t.issue_id = i.issue_id, since
-		  WHERE i.workspace_id = $1 AND t.created_at >= since.at),
+		  WHERE t.created_at >= since.at),
 		time AS (
 		  SELECT flow_id, COALESCE(sum(EXTRACT(EPOCH FROM completed_at - started_at)), 0) AS agent_seconds
 		  FROM tasks GROUP BY flow_id),
 		usage AS (
 		  SELECT flow_id, jsonb_agg(to_jsonb(m) - 'flow_id') AS usage FROM (
-		    SELECT t.flow_id, u.provider, u.model,
-		           sum(u.input_tokens) AS input_tokens, sum(u.output_tokens) AS output_tokens,
-		           sum(u.cache_read_tokens) AS cache_read_tokens, sum(u.cache_write_tokens) AS cache_write_tokens,
-		           COALESCE(sum(u.cost_usd_ticks), 0) AS cost_usd_ticks,
-		           -- Tokens of rows without a price from the provider: only they are estimated.
-		           COALESCE(sum(u.input_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_input_tokens,
-		           COALESCE(sum(u.output_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_output_tokens,
-		           COALESCE(sum(u.cache_read_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_cache_read_tokens,
-		           COALESCE(sum(u.cache_write_tokens) FILTER (WHERE u.cost_usd_ticks IS NULL), 0) AS uncosted_cache_write_tokens
+		    SELECT t.flow_id, u.provider, u.model, `+usageSums+`
 		    FROM tasks t JOIN task_usage u ON u.task_id = t.id
 		    GROUP BY t.flow_id, u.provider, u.model) m
 		  GROUP BY flow_id),
