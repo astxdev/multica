@@ -202,6 +202,22 @@ export function isSameAgent(agentName: string, spec: Pick<AgentSpec, "name" | "r
   return found === slugOf(spec.name) || found === slugOf(`${spec.role}-${slugOf(clientName.replace(/\[.*?\]/g, ""))}`);
 }
 
+/**
+ * Whether an older "video editor" agent is this client's video agent. Its name
+ * may shorten the client's, so the brand skill it carries says whose it is.
+ */
+export function isOlderVideoAgent(
+  agent: { name: string; skills: { name: string }[] },
+  spec: Pick<AgentSpec, "role">,
+  clientName: string,
+): boolean {
+  return (
+    spec.role === "social-video" &&
+    agent.name.startsWith("social-media-video-editor-") &&
+    agent.skills.some((skill) => skill.name === brandSkillName(slugOf(clientName)))
+  );
+}
+
 /** Whether a flow name is already this client's SEO flow (older ones are "<Name>_SEO_V1.2"). */
 export function isSeoFlowOf(flowName: string, clientName: string): boolean {
   const flow = slugOf(flowName);
