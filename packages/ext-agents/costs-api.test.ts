@@ -15,8 +15,8 @@ const pricing = {
   isPriced: (model: string) => model !== "free",
 };
 
-const usage = (model: string, output: number) => ({
-  provider: "claude", model, output_tokens: output, uncosted_output_tokens: output,
+const usage = (model: string, output: number, agent = "analista") => ({
+  agent, provider: "claude", model, output_tokens: output, uncosted_output_tokens: output,
 });
 
 const report = parseCosts({
@@ -28,7 +28,7 @@ const report = parseCosts({
       runs: [{ id: "r2", created_at: "2026-12-26T10:00:00Z" }, { id: "r1", created_at: "2026-12-25T10:00:00Z" }],
       steps: [
         { run_id: "r1", node_id: "posts", tasks: 2, usage: [usage("big", 6), usage("free", 100)] },
-        { run_id: "r2", node_id: "posts", tasks: 1, usage: [usage("big", 2)] },
+        { run_id: "r2", node_id: "posts", tasks: 1, usage: [usage("big", 2, "redator")] },
         { run_id: "r2", node_id: "gone", tasks: 1, usage: [usage("big", 2)] },
       ],
     },
@@ -43,7 +43,12 @@ describe("flow costs", () => {
       ["posts", 8, 3, 2, 4, 0.8],
       ["gone", 2, 1, 1, 2, 0.2],
     ]);
-    expect(view.nodes[0]!.models.map((m) => [m.model, m.output])).toEqual([["big", 8], ["free", 100]]);
+    expect(view.nodes[0]!.models.map((m) => [m.agent, m.model, m.output])).toEqual([
+      ["analista", "big", 6],
+      ["redator", "big", 2],
+      ["analista", "free", 100],
+    ]);
+    expect(view.nodes[0]!.agents).toEqual([{ name: "analista", cost: 6 }, { name: "redator", cost: 2 }]);
     expect(view.idle).toEqual(["saida", ""]);
   });
 
