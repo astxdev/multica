@@ -48,8 +48,8 @@ describe("createClientTeam", () => {
 
   it("changes nothing when everything is already there", async () => {
     api.listSkills.mockResolvedValue([{ id: "s1", name: "entrega-multica" }, { id: "s2", name: "brand-acme" }]);
-    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1" }], archived_at: null })));
-    api.getAgentEnv.mockResolvedValue({ custom_env: { ASTX_INGEST_KEY: "mcli_old" } });
+    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1", name: "entrega-multica" }], archived_at: null })));
+    api.getAgentEnv.mockResolvedValue({ custom_env: { ASTX_INGEST_KEY: "mcli_old", ASTX_BRAND_URL: "h/api/ext-brand/brand-assets" } });
     const report = await createClientTeam({ ...client, project_id: "p1", has_key: true }, options);
     expect(report.steps.every((s) => s.status === "existing")).toBe(true);
     for (const write of [api.createProject, api.createSkill, api.createAgent, api.setAgentSkills, api.updateAgentEnv, api.extRequest]) {
@@ -58,7 +58,7 @@ describe("createClientTeam", () => {
   });
 
   it("does not replace an existing key unless allowed", async () => {
-    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1" }], archived_at: null })));
+    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1", name: "entrega-multica" }], archived_at: null })));
     api.getAgentEnv.mockResolvedValue({ custom_env: { OTHER: "1", ASTX_INGEST_URL: "old" } });
     const withKey = { ...client, project_id: "p1", has_key: true };
     const refused = await createClientTeam(withKey, options);
@@ -66,6 +66,25 @@ describe("createClientTeam", () => {
     expect(api.updateAgentEnv).not.toHaveBeenCalled();
     await createClientTeam(withKey, { ...options, replaceKey: true });
     expect(api.updateAgentEnv).toHaveBeenCalledWith("social-media-acme", { custom_env: { OTHER: "1", ASTX_BRAND_URL: "u", ASTX_INGEST_KEY: "mcli_new" } });
+  });
+
+  it("copies the client's key to new agents instead of replacing it", async () => {
+    const url = "h/api/ext-brand/brand-assets";
+    api.listAgents.mockResolvedValue(agentNames.map((name) => ({ id: name, name, skills: [{ id: "s1", name: "entrega-multica" }], archived_at: null })));
+    api.getAgentEnv.mockResolvedValue({ custom_env: { ASTX_INGEST_KEY: "mcli_old", ASTX_BRAND_URL: url } });
+    await createClientTeam({ ...client, project_id: "p1", has_key: true, services: ["social_media", "website"] }, options);
+    expect(api.updateAgentEnv).toHaveBeenCalledTimes(1);
+    expect(api.updateAgentEnv).toHaveBeenCalledWith("website-acme", { custom_env: { PEXELS_API_KEY: "p", ASTX_BRAND_URL: url, ASTX_INGEST_KEY: "mcli_old" } });
+    expect(api.extRequest).not.toHaveBeenCalledWith("/clients/c1/key", expect.anything());
+  });
+
+  it("leaves agents of the old platform untouched", async () => {
+    api.listAgents.mockResolvedValue([{ id: "a", name: "seo-analyst-acme", skills: [{ id: "x", name: "astx-agencia" }], archived_at: null }]);
+    const report = await createClientTeam({ ...client, services: ["seo"] }, options);
+    expect(api.createAgent).toHaveBeenCalledTimes(1);
+    expect(api.getAgentEnv).not.toHaveBeenCalled();
+    expect(api.updateAgentEnv).toHaveBeenCalledTimes(1);
+    expect(report.warnings.join(" ")).toContain("plataforma antiga");
   });
 
   it("keeps going when one agent fails", async () => {
