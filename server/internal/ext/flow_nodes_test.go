@@ -133,3 +133,18 @@ func TestCancellingAWaitStopsItAtOnce(t *testing.T) {
 		t.Fatalf("got %v", steps)
 	}
 }
+
+func TestNeedsSubIssues(t *testing.T) {
+	g := FlowGraph{Nodes: []FlowNode{
+		{ID: "posts", Type: NodeAgent},
+		{ID: "review", Type: NodeAgent},
+		{ID: "publish", Type: NodePublishSocial, Field: " posts "},
+		{ID: "check", Type: NodeCondition, Field: "review"},
+	}}
+	if !g.needsSubIssues("posts") {
+		t.Error("posts feeds a publish node: the prompt must ask for sub-issues")
+	}
+	if g.needsSubIssues("review") {
+		t.Error("review is only read by a condition")
+	}
+}

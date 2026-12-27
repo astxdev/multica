@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -710,6 +711,9 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 			if err != nil {
 				return failed(err.Error()), nil
 			}
+			if run.graph.needsSubIssues(node.ID) {
+				prompt += subIssueInstruction
+			}
 			return stepResult{start: prompt}, nil
 		}
 		outcome, err := e.taskOutcome(ctx, step.IssueID, agentID)
@@ -729,6 +733,25 @@ func (e *FlowEngine) runNode(ctx context.Context, tx pgx.Tx, run flowRun, node F
 		return stepResult{}, nil // still queued or running
 	}
 	return failed("tipo de nó desconhecido"), nil
+}
+
+// subIssueInstruction is added to the prompt of an agent step whose sub-issues a
+// later node reads, so a flow does not depend on its author remembering to ask.
+const subIssueInstruction = "\n\n---\nObrigatório: um próximo passo deste fluxo lê os itens das sub-issues. " +
+	"Crie cada item como uma sub-issue da própria issue desta tarefa (multica issue create --parent <id desta issue>); " +
+	"itens escritos só na resposta se perdem. Item já pronto para revisão deve ficar com status in_review."
+
+// needsSubIssues reports whether a node reads the sub-issues of the agent step id.
+func (g FlowGraph) needsSubIssues(id string) bool {
+	for _, n := range g.Nodes {
+		switch n.Type {
+		case NodeCommentChildren, NodePublishSocial, NodeSendApproval:
+			if strings.TrimSpace(n.Field) == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // subIssueFinished reports whether the agent is done with a sub-issue. Agents
