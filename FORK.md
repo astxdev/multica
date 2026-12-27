@@ -69,6 +69,7 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - `/api/ext-brand` responde no mesmo formato da API de ingestão da plataforma ASTX. Para um agente passar a ler do Multica, troque `ASTX_BRAND_URL` (termina em `/api/ext-brand/brand-assets`) e `ASTX_INGEST_KEY`. Só leitura de marca e registro de catálogo: não há entrega de posts nem envio de arquivos por essa API.
 - Os links de download valem 1 hora e caem quando a chave é trocada ou revogada. `MULTICA_PUBLIC_URL` define o endereço deles.
 - Excluir o workspace apaga as linhas, mas não os objetos no armazenamento. Excluir o cliente apaga os dois.
+- **Criar equipe do cliente** (`squad-plan.ts`, `squad-api.ts`, `squad-section.tsx`): a ficha cria, pelas APIs que já existem, o que faltar entre projeto, skill `brand-<cliente>`, os três agentes de mídias sociais, a chave e o rascunho do fluxo copiado de outro cliente. Não regrava agente, skill nem fluxo existente. Exige a skill `entrega-multica` no workspace.
 
 ## Ligar sem o LiteLLM
 
