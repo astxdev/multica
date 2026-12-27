@@ -21,7 +21,7 @@ import { flowsApi } from "./flows-api";
 import { extKeys } from "./keys";
 import { Section, useExtMutation } from "./shared";
 import { createClientTeam, findRuntime, type StepStatus, type TeamReport } from "./squad-api";
-import { brandSkillName, slugOf, teamOf } from "./squad-plan";
+import { brandSkillName, slugOf, TEAM_SERVICES, teamOf } from "./squad-plan";
 
 const STATUS: Record<StepStatus, string> = { created: "Criado", existing: "Já existia", failed: "Falhou" };
 
@@ -37,6 +37,9 @@ export function SquadSection({ wsId, client }: { wsId: string; client: ClientDet
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [model, setModel] = useState<string | null>(null);
   const [replaceKey, setReplaceKey] = useState(false);
+  const [withSeoFlow, setWithSeoFlow] = useState(true);
+  const social = client.services.includes("social_media");
+  const seo = client.services.includes("seo");
   const [report, setReport] = useState<TeamReport | null>(null);
   const runtime = useQuery({ queryKey: [...extKeys.runtimes(wsId), "claude"], queryFn: findRuntime });
   const flows = useQuery({ queryKey: extKeys.flows(wsId), queryFn: flowsApi.list, retry: false });
@@ -46,24 +49,24 @@ export function SquadSection({ wsId, client }: { wsId: string; client: ClientDet
 
   const create = useExtMutation(wsId, async () => {
     if (!runtime.data) throw new Error("Nenhum runtime Claude online");
-    const env = Object.fromEntries(Object.entries(secrets).filter(([, value]) => value.trim() !== ""));
-    const result = await createClientTeam(client, { runtimeId: runtime.data.id, env, modelFlowId, replaceKey });
+    const env = Object.fromEntries(Object.entries(social ? secrets : {}).filter(([, value]) => value.trim() !== ""));
+    const result = await createClientTeam(client, { runtimeId: runtime.data.id, env, modelFlowId, seoFlow: withSeoFlow, replaceKey });
     setReport(result);
     // Projects, agents and skills live in other caches of the workspace.
     await queryClient.invalidateQueries();
     toast.success(result.steps.some((s) => s.status === "failed") ? "Terminou com falhas" : "Equipe pronta");
   });
 
-  if (!client.services.includes("social_media")) {
+  if (!client.services.some((s) => TEAM_SERVICES.includes(s))) {
     return (
-      <Section title="Equipe do cliente" description="Marque o serviço Mídias sociais e salve a ficha para criar os agentes.">
+      <Section title="Equipe do cliente" description="Marque Mídias sociais, SEO ou Site e salve a ficha para criar os agentes.">
         {null}
       </Section>
     );
   }
   const slug = slugOf(client.name);
   return (
-    <Section title="Equipe do cliente" description="Cria o que falta: projeto, skill da marca, três agentes, chave e o rascunho do fluxo de mídias sociais.">
+    <Section title="Equipe do cliente" description="Cria o que falta para os serviços marcados: projeto, skill da marca, agentes, chave e rascunhos dos fluxos.">
       <ul className="space-y-1 p-3 text-caption text-muted-foreground">
         <li>{client.project_id ? "Projeto já ligado à ficha" : `Projeto "${client.name}"`}</li>
         <li>Skill {brandSkillName(slug)}</li>
@@ -71,28 +74,36 @@ export function SquadSection({ wsId, client }: { wsId: string; client: ClientDet
           <li key={agent.name}>Agente {agent.name}</li>
         ))}
       </ul>
-      <div className="grid gap-3 p-3 sm:grid-cols-2">
-        {SECRETS.map(([key, label]) => (
-          <Label key={key} className="flex flex-col items-stretch gap-1.5">
-            <span>{label} (opcional)</span>
-            <Input type="password" autoComplete="off" value={secrets[key] ?? ""} onChange={(e) => setSecrets({ ...secrets, [key]: e.target.value })} />
+      {social && (
+        <div className="grid gap-3 p-3 sm:grid-cols-2">
+          {SECRETS.map(([key, label]) => (
+            <Label key={key} className="flex flex-col items-stretch gap-1.5">
+              <span>{label} (opcional)</span>
+              <Input type="password" autoComplete="off" value={secrets[key] ?? ""} onChange={(e) => setSecrets({ ...secrets, [key]: e.target.value })} />
+            </Label>
+          ))}
+          <Label className="flex flex-col items-stretch gap-1.5">
+            <span>Copiar o fluxo de</span>
+            <NativeSelect className="w-full" value={modelFlowId} onChange={(e) => setModel(e.target.value)}>
+              <NativeSelectOption value="">Não criar fluxo</NativeSelectOption>
+              {(flows.data ?? []).map((flow) => (
+                <NativeSelectOption key={flow.id} value={flow.id}>{flow.name}</NativeSelectOption>
+              ))}
+            </NativeSelect>
           </Label>
-        ))}
-        <Label className="flex flex-col items-stretch gap-1.5">
-          <span>Copiar o fluxo de</span>
-          <NativeSelect className="w-full" value={modelFlowId} onChange={(e) => setModel(e.target.value)}>
-            <NativeSelectOption value="">Não criar fluxo</NativeSelectOption>
-            {(flows.data ?? []).map((flow) => (
-              <NativeSelectOption key={flow.id} value={flow.id}>{flow.name}</NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </Label>
-      </div>
+        </div>
+      )}
       <div className="space-y-2 p-3">
+        {seo && (
+          <Label className="flex items-center gap-2">
+            <Checkbox checked={withSeoFlow} onCheckedChange={(on) => setWithSeoFlow(on === true)} />
+            Criar o rascunho do fluxo de SEO
+          </Label>
+        )}
         {client.has_key && (
           <Label className="flex items-center gap-2">
             <Checkbox checked={replaceKey} onCheckedChange={(on) => setReplaceKey(on === true)} />
-            Trocar a chave se algum agente estiver sem ela (a atual deixa de funcionar)
+            Trocar a chave se nenhum agente tiver como copiá-la (a atual deixa de funcionar)
           </Label>
         )}
         {!runtime.isLoading && !runtime.data && <p className="text-caption text-destructive">Nenhum runtime Claude online.</p>}

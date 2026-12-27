@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClientDetail } from "./clients-api";
-import { brandSkill, copyFlow, roleOfAgent, slugOf, teamOf } from "./squad-plan";
+import { brandSkill, copyFlow, isSameAgent, isSeoFlowOf, roleOfAgent, seoFlow, slugOf, teamOf } from "./squad-plan";
 
 const client: ClientDetail = {
   id: "c1", project_id: "", has_key: false, name: "Clínica São João", document: "", services: ["social_media"], catalog_style: "",
@@ -18,6 +18,28 @@ describe("client team rules", () => {
     ]);
     expect(teamOf(client)[0]?.instructions).not.toContain("ASTX_INGEST_URL");
     expect(teamOf(client)[0]?.skills).toContain("entrega-multica");
+  });
+
+  it("creates agents only for the contracted services", () => {
+    const team = teamOf({ name: "ACME", services: ["seo", "website", "branding"] });
+    expect(team.map((a) => a.name)).toEqual(["seo-analyst-acme", "seo-writer-acme", "website-acme"]);
+    expect(team[0]?.skills).not.toContain("design-acme");
+    expect(team[0]?.instructions).not.toContain("brand-catalog");
+  });
+
+  it("recognizes older agents and SEO flows of the same client", () => {
+    const writer = { name: "seo-writer-mavi-wrk", role: "seo-writer" as const };
+    expect(isSameAgent("seo-writer-maví", writer, "Maví [wrk]")).toBe(true);
+    expect(isSameAgent("seo-writer-prumo", writer, "Maví [wrk]")).toBe(false);
+    expect(isSeoFlowOf("Maví_SEO_V1.2", "Maví [wrk]")).toBe(true);
+    expect(isSeoFlowOf("SEO | ACME", "ACME")).toBe(true);
+    expect(isSeoFlowOf("Social Media | ACME", "ACME")).toBe(false);
+  });
+
+  it("builds the SEO flow around the client's project and agents", () => {
+    const { nodes } = seoFlow({ client: "ACME", projectId: "p1", analystId: "a", writer: { id: "w", name: "seo-writer-acme" } });
+    expect(nodes[1]?.prompt).toContain('--assignee "seo-writer-acme" --project p1');
+    expect(nodes[2]).toMatchObject({ type: "comment_children", field: "analista_de_seo", agent_id: "w" });
   });
 
   it("writes the brand skill from the record and omits empty parts", () => {

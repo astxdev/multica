@@ -1,6 +1,6 @@
 /**
  * @file squad-plan.ts
- * @description Pure rules of a client's agent team: names, instructions, brand skill and flow copy.
+ * @description Pure rules of a client's agent team: names, instructions, brand skill and flows.
  *
  * Responsibility: everything the "create client team" action decides without
  * talking to the server. Agent-facing copy is pt-BR.
@@ -15,30 +15,79 @@ import type { FlowGraph } from "./flows-api";
 /** Skill every team agent needs: how to deliver inside Multica. */
 export const DELIVERY_SKILL = "entrega-multica";
 
-export type RoleKey = "social-media" | "social-media-designer" | "social-video";
+/** Skill of the old platform; agents that still carry it are left untouched. */
+export const LEGACY_SKILL = "astx-agencia";
 
-type Role = { key: RoleKey; label: string; duty: string; craft: string[]; note?: string; model?: string };
+export type RoleKey = "social-media" | "social-media-designer" | "social-video" | "seo-analyst" | "seo-writer" | "website";
+
+/** Services of the client record that get agents. */
+export const TEAM_SERVICES = ["social_media", "seo", "website"];
+
+type Role = {
+  key: RoleKey;
+  service: string;
+  label: string;
+  duty: string;
+  craft: string[];
+  /** Extra instruction lines. */
+  notes?: string[];
+  model?: string;
+};
+
+const CATALOG_RULE =
+  "- ANTES de desenhar qualquer peça, consulte o catálogo do cliente (`GET` em `brand-catalog`). Se houver modelos, use-os e cite o código de cada um na issue.";
 
 const ROLES: Role[] = [
   {
     key: "social-media",
+    service: "social_media",
     model: "claude-sonnet-5",
     label: "Mídias sociais",
     duty: "planeja e escreve os posts, carrosséis e legendas e entrega dentro do Multica",
     craft: ["astx-design", "social-media-copywriter", "social-media-calendar-strategist"],
+    notes: [CATALOG_RULE],
   },
   {
     key: "social-media-designer",
+    service: "social_media",
     label: "Design de mídias sociais",
     duty: "cria as artes (posts, stories, capas) seguindo a marca à risca",
     craft: ["astx-design", "social-media-designer"],
+    notes: [CATALOG_RULE],
   },
   {
     key: "social-video",
+    service: "social_media",
     label: "Vídeo de mídias sociais",
     duty: "monta vídeos (reels, stories, motion graphics) a partir do roteiro e entrega o MP4 anexado na issue",
     craft: ["astx-design", "astx-video"],
-    note: "- Siga a skill astx-video: o comando astx-video já está instalado na máquina e as chaves do Pexels e do Drive ficam num arquivo da própria máquina (nunca as peça nem as escreva em issues).",
+    notes: [
+      CATALOG_RULE,
+      "- Siga a skill astx-video: o comando astx-video já está instalado na máquina e as chaves do Pexels e do Drive ficam num arquivo da própria máquina (nunca as peça nem as escreva em issues).",
+    ],
+  },
+  {
+    key: "seo-analyst",
+    service: "seo",
+    label: "Análise de SEO",
+    duty: "pesquisa palavras-chave e entrega a pauta e os relatórios de SEO em comentário na issue",
+    craft: ["Seo Keyword Analyst"],
+  },
+  {
+    key: "seo-writer",
+    service: "seo",
+    label: "Redação de SEO",
+    duty: "escreve os artigos otimizados e entrega o texto em comentário na issue",
+    craft: ["SEO Article Writer", "seo-geo-aeo-editor"],
+    notes: ["- Só publique ou agende no site do cliente se as credenciais do CMS estiverem no seu ambiente. Sem elas, entregue o texto e avise a equipe."],
+  },
+  {
+    key: "website",
+    service: "website",
+    label: "Site",
+    duty: "cria a prévia do site e os textos das páginas e entrega o link ou os arquivos na issue",
+    craft: ["web-design-experience", "website-copywriter"],
+    notes: ["- Nunca altere o site publicado do cliente sem pedido explícito na issue: entregue primeiro uma prévia."],
   },
 ];
 
@@ -78,9 +127,8 @@ function instructions(role: Role, client: string, brandSkill: string): string {
     "- Se o briefing não trouxer o que é essencial, não invente: comente «Precisa de uma pessoa:» e espere.",
     `- Siga a skill ${DELIVERY_SKILL}: como entregar e quando pedir ajuda a uma pessoa. Nunca entregue pela plataforma antiga nem pela API de ingestão, mesmo que outra skill mande.`,
     `- Siga a skill ${brandSkill}: cores, fontes e estilo da marca. Se algo faltar, pergunte pela issue em vez de inventar.`,
-    "- ANTES de desenhar qualquer peça, consulte o catálogo do cliente (`GET` em `brand-catalog`). Se houver modelos, use-os e cite o código de cada um na issue.",
     "- As variáveis ASTX_BRAND_URL e ASTX_INGEST_KEY servem só para ler a marca, as pastas de mídia e o catálogo no Multica. Nunca as escreva em issues, comentários ou entregas.",
-    ...(role.note ? [role.note] : []),
+    ...(role.notes ?? []),
     "",
     "## Escrita",
     "- Nunca use travessão nem meia-risca em textos entregues: troque por vírgula, ponto, dois-pontos ou parênteses.",
@@ -94,18 +142,18 @@ function instructions(role: Role, client: string, brandSkill: string): string {
 
 /**
  * @param client - The client record
- * @returns The three social media agents of the client
+ * @returns The agents of the contracted services
  */
-export function teamOf(client: Pick<ClientRecord, "name">): AgentSpec[] {
+export function teamOf(client: Pick<ClientRecord, "name" | "services">): AgentSpec[] {
   const slug = slugOf(client.name);
   const name = oneLine(client.name, 80);
-  return ROLES.map((role) => ({
+  return ROLES.filter((role) => client.services.includes(role.service)).map((role) => ({
     role: role.key,
     name: `${role.key}-${slug}`,
     description: `${role.label} · ${name}`,
     model: role.model ?? "",
     instructions: instructions(role, name, brandSkillName(slug)),
-    skills: [DELIVERY_SKILL, brandSkillName(slug), `design-${slug}`, ...role.craft],
+    skills: [DELIVERY_SKILL, brandSkillName(slug), ...(role.service === "social_media" ? [`design-${slug}`] : []), ...role.craft],
   }));
 }
 
@@ -144,6 +192,63 @@ export function brandSkill(client: ClientDetail): { name: string; description: s
     "",
   ].join("\n");
   return { name, description, content };
+}
+
+/**
+ * Whether an existing agent is this one. Older agents keep the accents and drop
+ * the "[tag]" of the client name, such as seo-writer-maví for "Maví [wrk]".
+ */
+export function isSameAgent(agentName: string, spec: Pick<AgentSpec, "name" | "role">, clientName: string): boolean {
+  const found = slugOf(agentName);
+  return found === slugOf(spec.name) || found === slugOf(`${spec.role}-${slugOf(clientName.replace(/\[.*?\]/g, ""))}`);
+}
+
+/** Whether a flow name is already this client's SEO flow (older ones are "<Name>_SEO_V1.2"). */
+export function isSeoFlowOf(flowName: string, clientName: string): boolean {
+  const flow = slugOf(flowName);
+  const client = slugOf(clientName.replace(/\[.*?\]/g, ""));
+  return flow === `seo-${client}` || flow === `seo-${slugOf(clientName)}` || flow.startsWith(`${client}-seo`);
+}
+
+/** The SEO flow: an analyst opens one sub-issue per article and the writer takes each. */
+export function seoFlow(input: { client: string; projectId: string; analystId: string; writer: { id: string; name: string } }): FlowGraph {
+  const { client, projectId, analystId, writer } = input;
+  const position = (x: number) => ({ x, y: 150 });
+  return {
+    nodes: [
+      { id: "inicio", type: "trigger", position: position(0) },
+      {
+        id: "analista_de_seo",
+        type: "agent",
+        agent_id: analystId,
+        position: position(300),
+        prompt: [
+          `Você decide a pauta de artigos do blog de ${client}. Levante as palavras-chave e defina o tema e o contexto de cada artigo.`,
+          "Orientação extra do gatilho, se houver (pode estar vazia): {{entrada}}",
+          "Crie EXATAMENTE 5 artigos. Para CADA um, crie uma sub-issue DESTA issue (a issue em que você está rodando agora), com o comando:",
+          `multica issue create --parent <id desta issue> --assignee "${writer.name}" --project ${projectId} --title "<título sugerido>" --description "<palavra-chave principal, palavras-chave secundárias, volume de busca, intenção de busca, contexto do tema e o roteiro (H2/H3) do artigo>"`,
+          "Não use aspas duplas dentro do título nem da descrição.",
+          "Use sempre --parent com o id desta issue: sem isso o fluxo não encontra os artigos. Não crie nenhuma issue fora dela.",
+          "No fim, responda só com um resumo: quantos artigos criou e o título de cada um.",
+        ].join("\n\n"),
+      },
+      {
+        id: "escrever_artigos",
+        type: "comment_children",
+        field: "analista_de_seo",
+        agent_id: writer.id,
+        position: position(600),
+        prompt:
+          "Escreva o artigo desta issue seguindo a marca e entregue em um comentário. Se as credenciais do CMS estiverem no seu ambiente, agende para a próxima data que ainda não tiver artigo agendado; se não, avise a equipe. Deixe a issue em in_review_internal.",
+      },
+      { id: "fim", type: "output", position: position(900) },
+    ],
+    edges: [
+      { source: "inicio", target: "analista_de_seo" },
+      { source: "analista_de_seo", target: "escrever_artigos" },
+      { source: "escrever_artigos", target: "fim" },
+    ],
+  };
 }
 
 /** Which role an agent name belongs to; designer and video before the shorter prefix. */
