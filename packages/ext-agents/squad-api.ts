@@ -13,14 +13,15 @@
 import { api } from "@multica/core/api";
 import { clientsApi, type ClientDetail } from "./clients-api";
 import { flowsApi, type FlowGraph } from "./flows-api";
+import { seoFlow, socialFlow } from "./flow-templates";
+import { socialApi } from "./social-api";
 import {
   brandSkill,
-  copyFlow,
   DELIVERY_SKILL,
   isSameAgent,
   isSeoFlowOf,
+  isSocialFlowOf,
   LEGACY_SKILL,
-  seoFlow,
   slugOf,
   teamOf,
   type RoleKey,
@@ -31,10 +32,8 @@ export type TeamOptions = {
   runtimeId: string;
   /** Extra variables (Pexels, ElevenLabs) written to the new agents. */
   env: Record<string, string>;
-  /** Social media flow to copy; empty skips the step. */
-  modelFlowId?: string;
-  /** Creates the SEO flow from the standard template. */
-  seoFlow?: boolean;
+  /** Creates the standard flows of the contracted services, as drafts. */
+  flows?: boolean;
   /** Allows replacing the client's key when an agent lacks it. */
   replaceKey?: boolean;
 };
@@ -44,8 +43,6 @@ export type Step = { label: string; status: StepStatus; detail: string };
 export type TeamReport = { steps: Step[]; warnings: string[] };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : "erro inesperado");
-
-export const flowNameOf = (clientName: string) => `Social Media | ${clientName}`;
 
 /** Whether these variables already read from Multica (the old platform used the same key names). */
 const readsMultica = (env: Record<string, string> | null) =>
@@ -156,7 +153,8 @@ export async function createClientTeam(client: ClientDetail, options: TeamOption
     const write = async (targets: typeof team, url: string, key: string) => {
       for (const agent of targets) {
         const { ASTX_INGEST_URL: _platform, ...rest } = agent.env ?? {};
-        await api.updateAgentEnv(agent.id, { custom_env: { ...rest, ASTX_BRAND_URL: url, ASTX_INGEST_KEY: key } });
+        agent.env = { ...rest, ASTX_BRAND_URL: url, ASTX_INGEST_KEY: key };
+        await api.updateAgentEnv(agent.id, { custom_env: agent.env });
       }
     };
     if (team.length === 0) {
@@ -178,64 +176,74 @@ export async function createClientTeam(client: ClientDetail, options: TeamOption
     add("Chave do cliente", "failed", message(error));
   }
 
-  // 5. Flow, left as a draft for a person to review.
-  if (options.modelFlowId && client.services.includes("social_media")) {
-    const name = flowNameOf(client.name);
-    try {
-      if ((await flowsApi.list()).some((f) => f.name === name)) {
-        add("Fluxo", "existing", name);
-      } else if (team.filter((a) => a.role.startsWith("social-")).length < 3) {
-        add("Fluxo", "failed", "os três agentes de mídias sociais precisam estar prontos");
-      } else {
-        const source = await flowsApi.get(options.modelFlowId);
-        if (!source) throw new Error("fluxo modelo não encontrado");
-        const clients = await clientsApi.list();
-        const texts = source.flow.draft.nodes.map((n) => `${n.prompt ?? ""} ${n.value ?? ""}`).join(" ");
-        const model = clients.find((c) => c.project_id && texts.includes(c.project_id));
-        if (!model) throw new Error("o fluxo modelo não cita o projeto de um cliente cadastrado");
-        const copy = copyFlow({
-          draft: source.flow.draft,
-          agents: existing,
-          team: Object.fromEntries(team.map((a) => [a.role, a.id])),
-          model: { name: model.name, projectId: model.project_id },
-          client,
-          projectId,
-        });
-        await createFlow(name, copy.draft);
-        warnings.push(...copy.warnings);
-        add("Fluxo", "created", `${name} (rascunho)`);
-      }
-    } catch (error) {
-      add("Fluxo", "failed", message(error));
+  // Optional variables typed now also reach social agents that lack them.
+  try {
+    for (const agent of team.filter((a) => !a.isNew && a.role.startsWith("social-"))) {
+      const env = agent.env ?? (await api.getAgentEnv(agent.id)).custom_env;
+      const lacking = Object.entries(options.env).filter(([key]) => !env[key]);
+      if (lacking.length === 0) continue;
+      agent.env = { ...env, ...Object.fromEntries(lacking) };
+      await api.updateAgentEnv(agent.id, { custom_env: agent.env });
+      add(`Variáveis de ${agent.name}`, "created", lacking.map(([key]) => key).join(", "));
     }
+  } catch (error) {
+    add("Variáveis opcionais", "failed", message(error));
   }
 
-  if (options.seoFlow && client.services.includes("seo")) {
+  // 5. Standard flows, left as drafts for a person to review and publish.
+  const agentOf = (role: RoleKey) => team.find((a) => a.role === role);
+  const flow = async (label: string, isOwn: (flowName: string) => boolean, name: string, draft: () => Promise<FlowGraph | string>) => {
     try {
-      const found = (await flowsApi.list()).find((f) => isSeoFlowOf(f.name, client.name));
-      const analyst = team.find((a) => a.role === "seo-analyst");
-      const writer = team.find((a) => a.role === "seo-writer");
+      const found = (await flowsApi.list()).find((f) => isOwn(f.name));
       if (found) {
-        add("Fluxo de SEO", "existing", found.name);
-      } else if (!analyst || !writer) {
-        add("Fluxo de SEO", "failed", "os dois agentes de SEO precisam estar prontos");
-      } else {
-        const name = `SEO | ${client.name}`;
-        await createFlow(name, seoFlow({ client: client.name, projectId, analystId: analyst.id, writer }));
-        add("Fluxo de SEO", "created", `${name} (rascunho)`);
+        add(label, "existing", found.name);
+        return;
       }
+      const graph = await draft();
+      if (typeof graph === "string") {
+        add(label, "failed", graph);
+        return;
+      }
+      await createFlow(name, graph);
+      add(label, "created", `${name} (rascunho)`);
     } catch (error) {
-      add("Fluxo de SEO", "failed", message(error));
+      add(label, "failed", message(error));
     }
+  };
+
+  if (options.flows && client.services.includes("social_media")) {
+    await flow("Fluxo de mídias sociais", (n) => isSocialFlowOf(n, client.name), `Social Media | ${client.name}`, async () => {
+      const social = agentOf("social-media");
+      const designer = agentOf("social-media-designer");
+      const video = agentOf("social-video");
+      if (!social || !designer || !video) return "os três agentes de mídias sociais precisam estar prontos";
+      const connections = await socialApi.connections().catch(() => []);
+      const connection = connections.find((c) => c.project_id === projectId || c.name.trim().toLowerCase() === client.name.trim().toLowerCase());
+      if (!connection) warnings.push("No fluxo de mídias sociais, escolha a conexão nos dois passos de publicar.");
+      warnings.push("No fluxo de mídias sociais, complete público e pilares no nó perfil antes de publicar.");
+      return socialFlow({
+        client,
+        slug: slugOf(client.name),
+        projectId,
+        agents: { social: social.id, designer: designer.id, video: video.id },
+        connectionId: connection?.id,
+      });
+    });
+  }
+
+  if (options.flows && client.services.includes("seo")) {
+    await flow("Fluxo de SEO", (n) => isSeoFlowOf(n, client.name), `SEO | ${client.name}`, async () => {
+      const analyst = agentOf("seo-analyst");
+      const writer = agentOf("seo-writer");
+      if (!analyst || !writer) return "os dois agentes de SEO precisam estar prontos";
+      return seoFlow({ projectId, analystId: analyst.id, writer });
+    });
   }
 
   if (client.services.includes("seo")) warnings.push("Cadastre as credenciais do CMS no ambiente do redator de SEO.");
   if (!brand.content.includes("## Cores")) warnings.push(`A ficha não tem cores: complete a skill brand-${slugOf(client.name)}.`);
   warnings.push("Cadastre no projeto o contato do WhatsApp.");
   if (client.services.includes("social_media")) warnings.push("Conecte as contas de Instagram e Facebook no projeto.");
-  if (Object.keys(options.env).length > 0 && team.some((a) => !a.isNew)) {
-    warnings.push("As chaves opcionais só foram gravadas nos agentes novos: ajuste os que já existiam no ambiente deles.");
-  }
   if (client.files.length === 0) warnings.push("Envie logos e fontes na ficha do cliente.");
   if (client.services.includes("social_media") && client.folders.length === 0) warnings.push("Cadastre as pastas de fotos e vídeos do Drive.");
   return { steps, warnings };

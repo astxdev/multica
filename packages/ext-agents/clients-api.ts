@@ -74,8 +74,11 @@ const write = async (path: string, method: string, body?: unknown): Promise<void
 export const clientsApi = {
   list: async () => parseClients(await api.extRequest("/clients")),
   get: async (id: string) => parseClientDetail(await api.extRequest(`/clients/${id}`)),
-  save: (input: { id: string; data: ClientInput }) =>
-    write(input.id ? `/clients/${input.id}` : "/clients", input.id ? "PUT" : "POST", input.data),
+  /** @returns The record's id, or "" when the response is malformed. */
+  save: async (input: { id: string; data: ClientInput }) => {
+    const saved = await api.extRequest(input.id ? `/clients/${input.id}` : "/clients", { method: input.id ? "PUT" : "POST", body: input.data });
+    return input.id || (recordSchema.safeParse(saved).data?.id ?? "");
+  },
   remove: (id: string) => write(`/clients/${id}`, "DELETE"),
   issueKey: async (id: string) => parseClientKey(await api.extRequest(`/clients/${id}/key`, { method: "POST" })),
   revokeKey: (id: string) => write(`/clients/${id}/key`, "DELETE"),

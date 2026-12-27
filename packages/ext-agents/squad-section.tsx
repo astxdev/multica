@@ -8,16 +8,14 @@
  */
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@multica/ui/components/ui/native-select";
 import type { ClientDetail } from "./clients-api";
-import { flowsApi } from "./flows-api";
 import { extKeys } from "./keys";
 import { Section, useExtMutation } from "./shared";
 import { createClientTeam, findRuntime, type StepStatus, type TeamReport } from "./squad-api";
@@ -31,33 +29,45 @@ const SECRETS = [
   ["ELEVENLABS_VOICE_ID", "Voz da ElevenLabs (ID)"],
 ] as const;
 
-/** @param props.wsId - Current workspace id. @param props.client - Saved client record */
-export function SquadSection({ wsId, client }: { wsId: string; client: ClientDetail }) {
+type Props = {
+  wsId: string;
+  client: ClientDetail;
+  /** A service was just marked on the record: create what it needs without a click. */
+  autoRun: boolean;
+  onAutoRun: () => void;
+};
+
+/** @param props - Current workspace id, saved client record and whether to run now */
+export function SquadSection({ wsId, client, autoRun, onAutoRun }: Props) {
   const queryClient = useQueryClient();
   const [secrets, setSecrets] = useState<Record<string, string>>({});
-  const [model, setModel] = useState<string | null>(null);
   const [replaceKey, setReplaceKey] = useState(false);
-  const [withSeoFlow, setWithSeoFlow] = useState(true);
-  const social = client.services.includes("social_media");
-  const seo = client.services.includes("seo");
+  const [withFlows, setWithFlows] = useState(true);
   const [report, setReport] = useState<TeamReport | null>(null);
+  const social = client.services.includes("social_media");
+  const eligible = client.services.some((s) => TEAM_SERVICES.includes(s));
   const runtime = useQuery({ queryKey: [...extKeys.runtimes(wsId), "claude"], queryFn: findRuntime });
-  const flows = useQuery({ queryKey: extKeys.flows(wsId), queryFn: flowsApi.list, retry: false });
-  // A social flow of another client; ASTX's own has a reel pattern no one else uses.
-  const suggested = flows.data?.find((f) => f.name.startsWith("Social Media") && !/astx/i.test(f.name))?.id ?? "";
-  const modelFlowId = model ?? suggested;
 
   const create = useExtMutation(wsId, async () => {
     if (!runtime.data) throw new Error("Nenhum runtime Claude online");
     const env = Object.fromEntries(Object.entries(social ? secrets : {}).filter(([, value]) => value.trim() !== ""));
-    const result = await createClientTeam(client, { runtimeId: runtime.data.id, env, modelFlowId, seoFlow: withSeoFlow, replaceKey });
+    const result = await createClientTeam(client, { runtimeId: runtime.data.id, env, flows: withFlows, replaceKey });
     setReport(result);
     // Projects, agents and skills live in other caches of the workspace.
     await queryClient.invalidateQueries();
     toast.success(result.steps.some((s) => s.status === "failed") ? "Terminou com falhas" : "Equipe pronta");
   });
 
-  if (!client.services.some((s) => TEAM_SERVICES.includes(s))) {
+  // Guarded by a ref: the effect must not run the creation twice.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!autoRun || started.current || !runtime.data || !eligible) return;
+    started.current = true;
+    onAutoRun();
+    create.mutate(undefined);
+  }, [autoRun, runtime.data, eligible, create, onAutoRun]);
+
+  if (!eligible) {
     return (
       <Section title="Equipe do cliente" description="Marque Mídias sociais, SEO ou Site e salve a ficha para criar os agentes.">
         {null}
@@ -66,7 +76,7 @@ export function SquadSection({ wsId, client }: { wsId: string; client: ClientDet
   }
   const slug = slugOf(client.name);
   return (
-    <Section title="Equipe do cliente" description="Cria o que falta para os serviços marcados: projeto, skill da marca, agentes, chave e rascunhos dos fluxos.">
+    <Section title="Equipe do cliente" description="Ao salvar um serviço novo na ficha, cria o que falta: projeto, skill da marca, agentes, chave e os fluxos padrão em rascunho.">
       <ul className="space-y-1 p-3 text-caption text-muted-foreground">
         <li>{client.project_id ? "Projeto já ligado à ficha" : `Projeto "${client.name}"`}</li>
         <li>Skill {brandSkillName(slug)}</li>
@@ -82,24 +92,13 @@ export function SquadSection({ wsId, client }: { wsId: string; client: ClientDet
               <Input type="password" autoComplete="off" value={secrets[key] ?? ""} onChange={(e) => setSecrets({ ...secrets, [key]: e.target.value })} />
             </Label>
           ))}
-          <Label className="flex flex-col items-stretch gap-1.5">
-            <span>Copiar o fluxo de</span>
-            <NativeSelect className="w-full" value={modelFlowId} onChange={(e) => setModel(e.target.value)}>
-              <NativeSelectOption value="">Não criar fluxo</NativeSelectOption>
-              {(flows.data ?? []).map((flow) => (
-                <NativeSelectOption key={flow.id} value={flow.id}>{flow.name}</NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </Label>
         </div>
       )}
       <div className="space-y-2 p-3">
-        {seo && (
-          <Label className="flex items-center gap-2">
-            <Checkbox checked={withSeoFlow} onCheckedChange={(on) => setWithSeoFlow(on === true)} />
-            Criar o rascunho do fluxo de SEO
-          </Label>
-        )}
+        <Label className="flex items-center gap-2">
+          <Checkbox checked={withFlows} onCheckedChange={(on) => setWithFlows(on === true)} />
+          Criar os fluxos padrão (rascunho)
+        </Label>
         {client.has_key && (
           <Label className="flex items-center gap-2">
             <Checkbox checked={replaceKey} onCheckedChange={(on) => setReplaceKey(on === true)} />
