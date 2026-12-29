@@ -141,7 +141,9 @@ export function socialFlow({ client, slug, projectId, agents, connectionId }: So
           `CATÁLOGO E MARCA: consulte o catálogo do cliente (GET em brand-catalog) e a skill ${brand}. Com catálogo, abra o arquivo do Figma (FIGMA_BRAND_FILE ou o link da skill), escolha o modelo que melhor combine com o conteúdo e desenhe em um frame novo, sem alterar os modelos. O catálogo vence a skill em cores e fontes. Sem catálogo ou sem Figma, siga a skill da marca e diga isso na issue. O texto dos modelos é exemplo: nunca copie dele horário, preço, nome ou depoimento.`,
           "FOTO: a linha FOTO da descrição define a origem.\n- FOTO: propria. Use o banco de fotos do cliente: rode `astx-video media-ls --kind photo`, depois `astx-video media-sheet --kind photo --out previews` (mais páginas com --page 2), olhe as miniaturas e baixe só a escolhida com `astx-video media-get <id> --out midia`.\n- FOTO: banco. Use foto do Pexels.\nSe o banco do cliente estiver vazio, der erro ou não tiver foto que combine, use o Pexels e diga isso na issue. Nunca apresente pessoa de banco de imagem como alguém da empresa e não altere rosto nem corpo de ninguém. Não repita foto nem modelo dos outros posts desta semana.",
           "Formato: 1080x1350 (no carrossel, um PNG por slide, na ordem). Antes de anexar, olhe a imagem exportada e corrija: logotipo presente, nada cortado, nada sobre rosto, acentos certos, nenhum texto de exemplo sobrando.",
-          "Anexe os PNGs em um comentário nesta issue, com o código do modelo e a origem de cada foto. Não altere o bloco json e não publique nada. Ao terminar, deixe a issue em revisão interna.",
+          "Anexe os PNGs em um comentário nesta issue, com o código do modelo e a origem de cada foto.",
+          'LINKS DO FIGMA: no bloco json da descrição, grave o campo "figma" com o link de cada frame, na ordem dos slides, assim: "figma": ["https://www.figma.com/design/<arquivo>/<nome>?node-id=<id>"]. Não altere os outros campos. Numa revisão, altere o mesmo frame; se criar outro, troque o link. A arte que vai ao cliente é exportada desses frames. Se desenhou sem Figma, não inclua o campo.',
+          "Não publique nada. Ao terminar, deixe a issue em revisão interna.",
         ),
       },
       {
@@ -163,7 +165,7 @@ export function socialFlow({ client, slug, projectId, agents, connectionId }: So
         id: "revisao",
         type: "approval",
         prompt:
-          "Revisão interna (espere o designer e o editor terminarem, ou o envio falha). Confira: arte, vídeo e legenda; horários e preços; autorização de imagem; datas de publicação. Ao aprovar aqui, posts e reels seguem para o cliente no mesmo link do WhatsApp.\nPosts: {{nos.arte.saida.issues}}\nReels: {{nos.video.saida.issues}}",
+          "Revisão interna (espere o designer e o editor terminarem, ou o envio falha). Confira: arte, vídeo e legenda; horários e preços; autorização de imagem; datas de publicação. Para ajustar uma arte, altere o frame no Figma antes de aprovar: ao aprovar, a arte é exportada de lá. Ao aprovar aqui, posts e reels seguem para o cliente no mesmo link do WhatsApp.\nPosts: {{nos.arte.saida.issues}}\nReels: {{nos.video.saida.issues}}",
       },
       { id: "enviar_cliente", type: "send_approval", field: "posts", value: "30" },
       { id: "enviar_reels", type: "send_approval", field: "reels", value: "30" },

@@ -22,6 +22,7 @@ export const extKeys = {
   socialConnections: (wsId: string) => ["ext", wsId, "social", "connections"] as const,
   socialPosts: (wsId: string) => ["ext", wsId, "social", "posts"] as const,
   socialAccount: (wsId: string) => ["ext", wsId, "social", "account"] as const,
+  figmaAccount: (wsId: string) => ["ext", wsId, "figma", "account"] as const,
   clientApprovals: (wsId: string, issueId: string) => ["ext", wsId, "client-approvals", issueId] as const,
   clients: (wsId: string) => ["ext", wsId, "clients"] as const,
   client: (wsId: string, id: string) => ["ext", wsId, "clients", id] as const,

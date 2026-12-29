@@ -50,6 +50,7 @@ type sendHarness struct {
 	fail    bool
 	sent    []map[string]string
 	hermes  *Hermes
+	art     *ArtSync
 }
 
 // newSendHarness is a run parked on "enviar", on a Monday at noon.
@@ -100,6 +101,7 @@ func (s *sendHarness) tick(at time.Time) {
 	s.t.Helper()
 	e := s.engine()
 	e.Hermes = s.hermes
+	e.Art = s.art
 	e.Now = func() time.Time { return at }
 	e.SendToReview = func(ctx context.Context, ws, issue pgtype.UUID) error {
 		_, err := s.pool.Exec(ctx, `UPDATE issue SET status = 'in_review' WHERE id = $1 AND workspace_id = $2`, issue, ws)

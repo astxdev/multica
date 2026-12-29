@@ -141,6 +141,8 @@ func (a *API) createApprovalBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var posts []linkPost
+	var descriptions []string
+	var titles []string
 	var project pgtype.UUID
 	seen := map[pgtype.UUID]bool{}
 	for _, id := range in.IssueIDs {
@@ -175,16 +177,29 @@ func (a *API) createApprovalBatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		project = own
-		content, reason, err := postReadiness(ctx, a.DB, ws, issue, description)
+		posts = append(posts, linkPost{issue: issue})
+		titles = append(titles, title)
+		descriptions = append(descriptions, description)
+	}
+
+	issues := make([]pgtype.UUID, len(posts))
+	for i, p := range posts {
+		issues[i] = p.issue
+	}
+	if _, ok := a.syncArt(ctx, w, ws, user, issues...); !ok {
+		return
+	}
+	for i, p := range posts {
+		content, reason, err := postReadiness(ctx, a.DB, ws, p.issue, descriptions[i])
 		if err != nil {
 			respondError(w, http.StatusInternalServerError, "failed to read the post")
 			return
 		}
 		if reason != "" {
-			respondError(w, http.StatusUnprocessableEntity, fmt.Sprintf("%q: %s", title, reason))
+			respondError(w, http.StatusUnprocessableEntity, fmt.Sprintf("%q: %s", titles[i], reason))
 			return
 		}
-		posts = append(posts, linkPost{issue: issue, hash: content.hash()})
+		posts[i].hash = content.hash()
 	}
 
 	name, phone, reason, err := approvalContact(ctx, a.DB, ws, project, pgtype.UUID{})

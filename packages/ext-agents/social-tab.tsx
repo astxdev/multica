@@ -24,6 +24,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
+import { FigmaSection } from "./figma-section";
 import { extKeys } from "./keys";
 import { Empty, Section, useExtMutation } from "./shared";
 import { ImportPagesDialog } from "./social-import-dialog";
@@ -230,6 +231,7 @@ export function SocialTab({ wsId }: { wsId: string }) {
   return (
     <div className="space-y-8">
       <Connections wsId={wsId} />
+      <FigmaSection wsId={wsId} />
       <Posts wsId={wsId} />
     </div>
   );

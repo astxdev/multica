@@ -28,9 +28,12 @@ Para cada post deste projeto, NÃO envie pela ingestão. Entregue na própria is
 {
   "legenda": "Texto completo da legenda, com as hashtags",
   "publicar_em": "2027-01-15T10:00:00-03:00",
-  "plataformas": ["instagram", "facebook"]
+  "plataformas": ["instagram", "facebook"],
+  "figma": ["https://www.figma.com/design/ARQUIVO/nome?node-id=1-2"]
 }
 ```
+
+   Se a arte foi desenhada no Figma, `figma` leva o link de cada frame (botão direito > Copiar link da seleção), na ordem dos slides. A arte que vai ao cliente é exportada desses frames. Numa revisão, altere o mesmo frame; se criar outro, troque o link. Sem Figma e nos reels, não inclua o campo.
 
 5. Ao terminar, mude o status para `in_review_internal`. Não marque `done`, `blocked` nem `published`: quem faz isso é a aprovação do cliente e a publicação.
 6. Se a issue voltar para `blocked` com um comentário de ajuste do cliente, corrija, anexe os PNGs novos e volte para `in_review_internal`. A equipe envia um link novo.
