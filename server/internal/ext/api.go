@@ -34,6 +34,8 @@ type API struct {
 	Hermes *Hermes
 	// Files stores the clients' brand files; nil when storage is not configured.
 	Files FileStore
+	// Art refreshes posts from Figma; nil when storage is not configured.
+	Art *ArtSync
 }
 
 // Model is a catalog entry (RF-01).

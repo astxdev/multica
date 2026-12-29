@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -109,6 +110,33 @@ func otherUnsent(ctx context.Context, tx pgx.Tx, ws, project pgtype.UUID, skip [
 	return out, nil
 }
 
+// syncChildren refreshes from Figma the art of the posts the node may send. A
+// post the client already approved as it is stays untouched.
+func (e *FlowEngine) syncChildren(ctx context.Context, tx pgx.Tx, run flowRun, children []childIssue) error {
+	var issues []pgtype.UUID
+	for _, c := range children {
+		if c.Status == "cancelled" || c.Status == "published" {
+			continue
+		}
+		content, reason, err := postReadiness(ctx, tx, run.ws, c.ID, c.Description)
+		if err != nil {
+			return err
+		}
+		if reason == "" {
+			approved, err := isApproved(ctx, tx, run.ws, c.ID, content.hash())
+			if err != nil {
+				return err
+			}
+			if approved {
+				continue
+			}
+		}
+		issues = append(issues, c.ID)
+	}
+	_, err := e.Art.Sync(ctx, run.ws, run.createdBy, issues)
+	return err
+}
+
 // sendApproval runs a send_approval node.
 func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, node FlowNode, step stepRecord) (stepResult, error) {
 	window, err := groupWindow(node)
@@ -146,6 +174,29 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 	for _, p := range projects {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('ext_send_approval:' || $1::text, 0))`, p); err != nil {
 			return stepResult{}, fmt.Errorf("lock project: %w", err)
+		}
+	}
+
+	var input struct {
+		Until time.Time `json:"ate"`
+	}
+	if len(step.Input) > 0 {
+		if err := json.Unmarshal(step.Input, &input); err != nil {
+			return stepResult{}, fmt.Errorf("decode wait: %w", err)
+		}
+	}
+	// On its first look, which follows the internal approval: what is in Figma
+	// now is what goes to the client.
+	if input.Until.IsZero() && !run.test && e.Art != nil {
+		// Any failure stops the node: retried on every tick, it would call
+		// Figma until the rate limit.
+		if err := e.syncChildren(ctx, tx, run, children); err != nil {
+			msg := userMessage(err)
+			if msg == "" {
+				slog.Error("flows: figma sync failed", "run_id", util.UUIDToString(run.id), "error", err)
+				msg = "erro no servidor ao gravar a arte"
+			}
+			return failed("não consegui atualizar a arte pelo Figma: " + msg + ". Corrija e rode o nó de novo."), nil
 		}
 	}
 
@@ -213,14 +264,6 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 		}
 	}
 
-	var input struct {
-		Until time.Time `json:"ate"`
-	}
-	if len(step.Input) > 0 {
-		if err := json.Unmarshal(step.Input, &input); err != nil {
-			return stepResult{}, fmt.Errorf("decode wait: %w", err)
-		}
-	}
 	now := e.now()
 	if input.Until.IsZero() {
 		input.Until = now.Add(window).UTC().Truncate(time.Second)

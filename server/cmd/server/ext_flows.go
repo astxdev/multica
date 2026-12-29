@@ -67,12 +67,22 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 	if engine.RequireClientApproval && statuses != nil {
 		engine.Hermes = ext.HermesFromEnv()
 		engine.SendToReview = statuses.SendIssueToClientReview
+		engine.Art = newArtSync(pool, statuses)
 	}
 	go engine.Run(context.Background())
 	if mail != nil {
 		notifier := &ext.FlowNotifier{Pool: pool, Send: mail.SendHTML, AppURL: strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))}
 		go notifier.Run(context.Background())
 	}
+}
+
+// newArtSync refreshes posts from Figma. It is nil without file storage, where
+// there is no art to keep up to date.
+func newArtSync(pool *pgxpool.Pool, files *handler.Handler) *ext.ArtSync {
+	if pool == nil || files == nil || files.Storage == nil {
+		return nil
+	}
+	return &ext.ArtSync{DB: pool, Figma: ext.NewFigma(), Media: files.SocialMediaData, Deliver: files.DeliverArt}
 }
 
 // startSocialPublisher starts the worker that sends queued posts to Facebook and

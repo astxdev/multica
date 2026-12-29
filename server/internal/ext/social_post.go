@@ -6,10 +6,12 @@
 // understand free text:
 //
 //	{"legenda": "...", "publicar_em": "2026-12-22T09:00:00-03:00",
-//	 "plataformas": ["facebook", "instagram"], "imagens": ["https://..."]}
+//	 "plataformas": ["facebook", "instagram"], "imagens": ["https://..."],
+//	 "figma": ["https://www.figma.com/design/...?node-id=1-2"]}
 //
 // Images normally come from the attachments of the sub-issue (the art pasted by
-// the designer); "imagens" only adds public URLs.
+// the designer); "imagens" only adds public URLs. "figma" lists the frame of
+// each slide, from which the art is refreshed (see figma_sync.go).
 package ext
 
 import (
@@ -34,6 +36,9 @@ type SocialPost struct {
 	Platforms   []string
 	ImageURLs   []string
 	hasPlatform bool
+	// figma is kept raw: a wrong value must not hide the post from the client,
+	// only fail the sync that reads it.
+	figma json.RawMessage
 }
 
 var jsonFence = regexp.MustCompile("(?s)```(?:json|JSON)?[ \t]*\r?\n(.*?)```")
@@ -46,10 +51,11 @@ var jsonFence = regexp.MustCompile("(?s)```(?:json|JSON)?[ \t]*\r?\n(.*?)```")
 func ParsePostBlock(text string) (SocialPost, error) {
 	for _, m := range jsonFence.FindAllStringSubmatch(text, -1) {
 		var raw struct {
-			Caption   *string  `json:"legenda"`
-			PublishAt *string  `json:"publicar_em"`
-			Platforms []string `json:"plataformas"`
-			ImageURLs []string `json:"imagens"`
+			Caption   *string         `json:"legenda"`
+			PublishAt *string         `json:"publicar_em"`
+			Platforms []string        `json:"plataformas"`
+			ImageURLs []string        `json:"imagens"`
+			Figma     json.RawMessage `json:"figma"`
 		}
 		if json.Unmarshal([]byte(m[1]), &raw) != nil {
 			continue
@@ -57,7 +63,7 @@ func ParsePostBlock(text string) (SocialPost, error) {
 		if raw.Caption == nil && raw.PublishAt == nil {
 			continue
 		}
-		post := SocialPost{ImageURLs: raw.ImageURLs}
+		post := SocialPost{ImageURLs: raw.ImageURLs, figma: raw.Figma}
 		if raw.Caption == nil || strings.TrimSpace(*raw.Caption) == "" {
 			return post, errors.New(`o bloco do post não tem "legenda"`)
 		}

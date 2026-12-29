@@ -99,7 +99,8 @@ type plannedPost struct {
 
 // issueMedia lists the media of a post: the images of the art, oldest first, or
 // the one video of a reel. The latest delivery wins: the newest agent comment
-// with media, unless media was attached to the issue itself after it. A video
+// or Figma export with media, unless media was attached to the issue itself
+// after it. A video
 // delivery outranks image ones, so a check frame posted later by the editor
 // does not turn the reel into a still. Without an agent delivery, the media
 // attached to the issue is used. Media in people's comments is never published:
@@ -113,7 +114,9 @@ func issueMedia(ctx context.Context, tx db.DBTX, ws, issue pgtype.UUID) ([]socia
 		), delivery AS (
 			SELECT c.id, c.created_at, bool_or(m.video) AS video
 			FROM comment c JOIN media m ON m.comment_id = c.id
-			WHERE c.workspace_id = $1 AND c.issue_id = $2 AND c.author_type = 'agent'
+			WHERE c.workspace_id = $1 AND c.issue_id = $2
+			  AND (c.author_type = 'agent' OR EXISTS (
+				SELECT 1 FROM ext_figma_export f WHERE f.workspace_id = $1 AND f.comment_id = c.id))
 			GROUP BY c.id, c.created_at
 			ORDER BY bool_or(m.video) DESC, c.created_at DESC, c.id DESC LIMIT 1
 		), direct AS (

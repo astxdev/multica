@@ -2,7 +2,8 @@
  * @file approval-section.tsx
  * @description Issue sidebar section to send a post to the client for approval.
  *
- * Responsibility: create, show and cancel approval links. Copy is pt-BR.
+ * Responsibility: create, show and cancel approval links, and update the art
+ * from Figma. Copy is pt-BR.
  * Layer: web (fork package)
  */
 "use client";
@@ -15,10 +16,11 @@ import { Button } from "@multica/ui/components/ui/button";
 import { extApi } from "./api";
 import { approvalApi, approvalStatusLabel, deliveryLabel, ninthDigitHint, whatsappUrl, type ClientApproval } from "./approval-api";
 import { ApprovalBatchDialog } from "./approval-batch";
+import { figmaApi, figmaSyncNotice } from "./figma-api";
 import { extKeys } from "./keys";
 import { useExtMutation } from "./shared";
 
-function ApprovalSection({ issueId, hasPost, inReview }: { issueId: string; hasPost: boolean; inReview: boolean }) {
+function ApprovalSection({ issueId, hasPost, hasFigma, inReview }: { issueId: string; hasPost: boolean; hasFigma: boolean; inReview: boolean }) {
   const wsId = useWorkspaceId();
   // Fails for anyone but owners/admins, which hides the section.
   const config = useQuery({ queryKey: extKeys.config(wsId), queryFn: extApi.config, retry: false });
@@ -51,6 +53,11 @@ function ApprovalSection({ issueId, hasPost, inReview }: { issueId: string; hasP
   });
 
   const latest = links.data?.[0];
+  const sync = useExtMutation<void>(wsId, async () => {
+    const notice = figmaSyncNotice(await figmaApi.sync(issueId), latest !== undefined);
+    if (notice.warning) toast.warning(notice.text);
+    else toast.success(notice.text);
+  });
   if (!enabled || (!inReview && !hasPost && !latest)) return null;
 
   const mine = candidates.data?.find((c) => c.issue_id === issueId);
@@ -79,6 +86,14 @@ function ApprovalSection({ issueId, hasPost, inReview }: { issueId: string; hasP
       {latest && deliveryLabel(latest) && <p className="text-caption text-muted-foreground">{deliveryLabel(latest)}</p>}
       {latest && ninthDigitHint(latest) && <p className="text-caption">{ninthDigitHint(latest)}</p>}
       {latest?.feedback && <p className="whitespace-pre-wrap text-caption">{latest.feedback}</p>}
+      {hasPost && !hasFigma && (
+        <p className="text-caption text-muted-foreground">Sem link do Figma: o cliente recebe o que está anexado.</p>
+      )}
+      {hasFigma && (
+        <Button size="sm" variant="outline" className="w-full" disabled={sync.isPending} onClick={() => sync.mutate()}>
+          {sync.isPending ? "Exportando do Figma…" : "Atualizar do Figma"}
+        </Button>
+      )}
       {fresh && (
         <>
           <p className="break-all rounded-md border p-2 text-caption select-all">{url}</p>
@@ -143,6 +158,7 @@ export function renderExtIssueSection(issue: { id: string; description: string; 
       key={issue.id}
       issueId={issue.id}
       hasPost={issue.description.includes('"legenda"')}
+      hasFigma={issue.description.includes('"figma"')}
       // "in_review" is shown as In Review - External.
       inReview={issue.status === "in_review"}
     />

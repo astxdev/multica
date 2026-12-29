@@ -1579,7 +1579,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/api/ext-guard/check", h.Guardrails.Check)
 
 			// FORK: model catalog and runtime limits, human owners/admins only.
-			(&ext.API{DB: pool, Flags: opts.FeatureFlags, NextRun: service.ComputeNextRun, Hermes: ext.HermesFromEnv(), Files: clientFileStore(h)}).Mount(r,
+			(&ext.API{DB: pool, Flags: opts.FeatureFlags, NextRun: service.ComputeNextRun, Hermes: ext.HermesFromEnv(), Files: clientFileStore(h), Art: newArtSync(pool, h)}).Mount(r,
 				middleware.RequireWorkspaceRole(queries, "owner", "admin"),
 				handler.RequireHumanActor,
 			)

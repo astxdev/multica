@@ -29,6 +29,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/pkg/agent/claude.go` | Propaga o subtype `error_max_budget_usd` do Claude Code (RF-12) |
 | `server/cmd/server/ext_flows.go` | Arquivo próprio: liga o executor de fluxos ao `IssueService` e inicia o publicador de redes sociais (`startSocialPublisher`, chamado no `router.go`) |
 | `server/internal/handler/ext_social_media.go` | Arquivo próprio: entrega ao publicador de redes sociais o link público e os bytes dos anexos |
+| `server/internal/handler/ext_figma.go` | Arquivo próprio: grava no post, como comentário com anexos, a arte exportada do Figma |
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Métodos `extRequest` e `extUpload` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
@@ -61,6 +62,15 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - **Importar páginas** (`social_import.go`, `social-import-dialog.tsx`): um token de usuário estendido ou de usuário do sistema cria uma conexão por Página; só o token de cada Página é guardado, a menos que a pessoa marque para salvar o da conta (`ext_social_account`, `social_account.go`): cifrado, um por workspace, nunca devolvido pela API.
 - **Reels:** um vídeo MP4/MOV entregue na issue vira reel no Instagram e no Facebook (`social_meta_reels.go`) e aparece com player na página do cliente. A Meta baixa o arquivo pela rota `signed-download` já existente; não há envio por upload, então `MULTICA_PUBLIC_URL` é obrigatória.
 - O Instagram só aceita JPEG: a Meta busca a arte em `/api/ext-media/{id}.jpg` (rota em `router.go`), que converte na entrega.
+
+## Arte vinda do Figma (`FF_EXT_CLIENT_APPROVAL`)
+
+- O post que tem `"figma": [links]` no bloco json usa o Figma como fonte da arte. Antes de criar um link para o cliente (nó "Enviar para o cliente", "Gerar link", "Enviar no WhatsApp" e envio em lote) o servidor exporta os frames em PNG 1x (`figma.go`, `figma_sync.go`). No fluxo, isso acontece logo depois da revisão interna.
+- Só há entrega nova quando os pixels mudam: um comentário "Arte atualizada a partir do Figma", em nome de quem pediu, registrado em `ext_figma_export`. É essa tabela que faz as imagens de um comentário de pessoa contarem como arte.
+- Se a exportação falhar, nenhum link é criado e o nó falha: o cliente não recebe arte antiga.
+- Botão **Atualizar do Figma** na seção "Aprovação do cliente" da issue. Token pessoal (escopo `file_content:read`) em Configurações > Redes sociais, cifrado com `EXT_SECRETS_KEY`.
+- Com o campo `figma`, uma arte anexada à mão é substituída no próximo envio. Para usar o arquivo anexado, apague o campo.
+- O limite de chamadas do Figma depende do assento e do plano onde está o arquivo; assentos View e Collab não servem.
 
 ## Ficha do cliente (`FF_EXT_CLIENTS`)
 

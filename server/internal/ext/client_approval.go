@@ -121,6 +121,7 @@ func (a *API) mountClientApprovals(r chi.Router) {
 		r.Get("/client-approvals/candidates", a.listApprovalCandidates)
 		r.Post("/client-approvals/batch", a.createApprovalBatch)
 		r.Delete("/client-approvals/{id}", a.cancelClientApproval)
+		a.mountFigma(r)
 	})
 }
 
@@ -211,6 +212,9 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 	block, err := ParsePostBlock(description)
 	if err != nil {
 		respondError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if _, ok := a.syncArt(ctx, w, ws, user, issue); !ok {
 		return
 	}
 	content, err := buildContent(ctx, a.DB, ws, issue, block)

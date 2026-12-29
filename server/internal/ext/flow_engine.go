@@ -59,6 +59,8 @@ type FlowEngine struct {
 	Pool                  *pgxpool.Pool
 	// Hermes delivers the links of send_approval; nil when sending is off.
 	Hermes *Hermes
+	// Art refreshes posts from Figma before send_approval; nil without storage.
+	Art *ArtSync
 	// SendToReview moves a post to the external review status. Injected by the
 	// router, so it behaves like a change made by a person.
 	SendToReview func(ctx context.Context, workspace, issue pgtype.UUID) error
