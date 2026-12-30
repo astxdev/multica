@@ -19,6 +19,9 @@ const (
 	FlagFlows         = "ext_flows"
 	// FlagClientApproval requires the client to approve a post before it is queued.
 	FlagClientApproval = "ext_client_approval"
+	// FlagClientAutoAdjust hands a client's change request to the agent that
+	// made the art. Off by default: the text comes from a public link.
+	FlagClientAutoAdjust = "ext_client_auto_adjust"
 	// FlagClients enables the agency's client records and the agents' brand API.
 	FlagClients = "ext_clients"
 )

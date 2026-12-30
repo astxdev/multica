@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/ext"
 )
 
 func TestClientDecisionAndPublicationMoveTheIssue(t *testing.T) {
@@ -41,13 +43,20 @@ func TestClientDecisionAndPublicationMoveTheIssue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(testHandler.ApplyClientDecision(ctx, ws, id, false))
+	must(testHandler.ApplyClientDecision(ctx, ws, id, ext.AnswerChanges))
 	is("blocked")
-	must(testHandler.ApplyClientDecision(ctx, ws, id, true))
+	must(testHandler.ApplyClientDecision(ctx, ws, id, ext.AnswerRejected))
+	is("cancelled")
+	// A cancelled post stays cancelled.
+	must(testHandler.ApplyClientDecision(ctx, ws, id, ext.AnswerApproved))
+	is("cancelled")
+	_, err := testPool.Exec(ctx, `UPDATE issue SET status = 'blocked' WHERE id = $1`, created.ID)
+	must(err)
+	must(testHandler.ApplyClientDecision(ctx, ws, id, ext.AnswerApproved))
 	is("done")
 	must(testHandler.MarkIssuePublished(ctx, ws, id))
 	is("published")
 	// What is already on the networks is not reopened by a late answer.
-	must(testHandler.ApplyClientDecision(ctx, ws, id, false))
+	must(testHandler.ApplyClientDecision(ctx, ws, id, ext.AnswerChanges))
 	is("published")
 }

@@ -44,6 +44,7 @@ export function parseApprovals(data: unknown): ClientApproval[] {
 export function approvalStatusLabel(link: ClientApproval, now: number): string {
   if (link.status === "cancelled") return "Link cancelado";
   if (link.status === "changes_requested") return "Cliente pediu ajuste";
+  if (link.status === "rejected") return "Reprovado pelo cliente";
   if (!link.current) return "O post mudou: gere um novo link";
   if (link.status === "approved") return "Aprovado pelo cliente";
   if (Date.parse(link.expires_at) <= now) return "Link vencido: gere outro";

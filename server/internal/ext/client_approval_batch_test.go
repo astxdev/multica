@@ -67,7 +67,7 @@ func TestClientApprovalBatch(t *testing.T) {
 	}
 	id, hash := row(posts[0])
 	w := s.call(http.MethodPost, token, url.Values{"item": {id}, "content": {hash}, "decision": {"changes"}, "feedback": {"trocar a foto"}}, &decisions)
-	if w.Code != http.StatusOK || len(decisions) != 1 || decisions[0].Approved || !strings.Contains(w.Body.String(), "1 de 3 respondidos") {
+	if w.Code != http.StatusOK || len(decisions) != 1 || decisions[0].Answer == AnswerApproved || !strings.Contains(w.Body.String(), "1 de 3 respondidos") {
 		t.Fatalf("changes: %d %+v", w.Code, decisions)
 	}
 
@@ -79,7 +79,7 @@ func TestClientApprovalBatch(t *testing.T) {
 	}
 	s.attach(posts[2], "image/png")
 	w = s.call(http.MethodPost, token, form, &decisions)
-	if w.Code != http.StatusOK || len(decisions) != 2 || !decisions[1].Approved || decisions[1].IssueID != posts[1] {
+	if w.Code != http.StatusOK || len(decisions) != 2 || decisions[1].Answer != AnswerApproved || decisions[1].IssueID != posts[1] {
 		t.Fatalf("approve all: %d %+v", w.Code, decisions)
 	}
 

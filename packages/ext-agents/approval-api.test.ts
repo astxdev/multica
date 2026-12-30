@@ -19,6 +19,11 @@ describe("client approval links", () => {
     expect(approvalStatusLabel(link({ status: "approved", current: false }), now)).toBe("O post mudou: gere um novo link");
   });
 
+  it("tells a rejected post from a change request, even after the post changed", () => {
+    expect(approvalStatusLabel(link({ status: "rejected", current: false }), now)).toBe("Reprovado pelo cliente");
+    expect(approvalStatusLabel(link({ status: "changes_requested" }), now)).toBe("Cliente pediu ajuste");
+  });
+
   it("tells a waiting link from an expired one", () => {
     expect(approvalStatusLabel(link({}), now)).toBe("Aguardando o cliente");
     expect(approvalStatusLabel(link({ expires_at: "2026-01-01T00:00:00Z" }), now)).toBe("Link vencido: gere outro");
