@@ -58,7 +58,7 @@ import { FlowPalette } from "./flow-palette";
 import { NodeRunButtons, RerunDialog, RunControlsContext, type RunControls } from "./flow-run-controls";
 
 const SOCIAL_NODE_HELP =
-  'Depois da aprovação, cada sub-issue não cancelada do passo vira um post. A descrição de cada uma precisa ter um bloco ```json com "legenda" e "publicar_em" (ex.: 2026-12-22T09:00:00-03:00); as imagens são as anexadas à issue. "plataformas" é opcional (["facebook", "instagram"]). No teste passo a passo nada é publicado.';
+  'Cada sub-issue não cancelada do passo vira um post. Com a aprovação do cliente ligada, cada post é agendado assim que o cliente aprova, sem esperar os outros, e mudanças feitas depois disso não chegam à fila. A descrição de cada uma precisa ter um bloco ```json com "legenda" e "publicar_em" (ex.: 2026-12-22T09:00:00-03:00); as imagens são as anexadas à issue. "plataformas" é opcional (["facebook", "instagram"]). No teste passo a passo nada é publicado.';
 
 const nodeTypes = { step: StepNodeView };
 

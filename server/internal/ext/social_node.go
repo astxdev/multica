@@ -242,10 +242,18 @@ func contains(list []string, item string) bool {
 	return false
 }
 
-// publishSocial runs a publish_social node. Like commentChildren it waits for
-// every sub-issue of the source step to be finished, then plans all posts and
-// queues them in the same transaction that completes the node, so a crash
-// cannot leave a half-queued batch. In a test run it only validates.
+// publishSocial runs a publish_social node over the sub-issues of the source step.
+//
+// With client approval required, each post is queued as soon as its sub-issue is
+// finished and the client approved its current content, without waiting for the
+// rest of the batch. A queued post is settled: it is neither checked nor queued
+// again, and later edits do not reach it. The node completes once every
+// sub-issue is queued, published or cancelled.
+//
+// Without approval, and in a test run (which only validates), the node waits for
+// every sub-issue and handles the whole batch at once, queuing nothing if one
+// post is broken. Rows are written in the transaction that advances the run, so
+// a crash cannot leave a post half queued.
 func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, run flowRun, node FlowNode) (stepResult, error) {
 	children, failure, err := sourceChildren(ctx, tx, run.id, run.ws, node.Field)
 	if err != nil {
@@ -254,7 +262,22 @@ func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, run flowRun, 
 	if failure != "" {
 		return failed(failure), nil
 	}
-	if !childrenFinished(children) {
+	perPost := e.RequireClientApproval && !run.test
+	allFinished := childrenFinished(children)
+	if !perPost && !allFinished {
+		return stepResult{}, nil
+	}
+	queued, err := queuedPosts(ctx, tx, run.id)
+	if err != nil {
+		return stepResult{}, err
+	}
+	var ready []childIssue
+	for _, c := range children {
+		if _, done := queued[c.ID]; !done && subIssueFinished(c.Status) {
+			ready = append(ready, c)
+		}
+	}
+	if len(ready) == 0 && !allFinished {
 		return stepResult{}, nil
 	}
 	connID, err := util.ParseUUID(strings.TrimSpace(node.Value))
@@ -269,61 +292,121 @@ func (e *FlowEngine) publishSocial(ctx context.Context, tx pgx.Tx, run flowRun, 
 	if err != nil {
 		return stepResult{}, err
 	}
-	problem, err := checkConnectionProject(ctx, tx, run.ws, connID, children)
+	problem, err := checkConnectionProject(ctx, tx, run.ws, connID, ready)
 	if err != nil {
 		return stepResult{}, err
 	}
 	if problem != "" {
 		return failed(problem), nil
 	}
-	now := e.now()
-	posts, problems, err := planPosts(ctx, tx, run.ws, children, igUser != "", now)
+	posts, problems, err := planPosts(ctx, tx, run.ws, ready, igUser != "", e.now())
 	if err != nil {
 		return stepResult{}, err
 	}
-	if len(problems) > 0 {
-		return failed("corrija estes posts e tente de novo: " + strings.Join(problems, "; ")), nil
+	broken := func() stepResult {
+		return failed("corrija estes posts e tente de novo: " + strings.Join(problems, "; "))
 	}
-	// Never queue without the client's approval: wait until every post has one.
-	if e.RequireClientApproval && !run.test {
-		for _, p := range posts {
+	if !perPost && len(problems) > 0 {
+		return broken(), nil
+	}
+	waiting := false
+	for _, p := range posts {
+		if perPost {
+			// Never queue without the client's approval of this exact content.
 			ok, err := isApproved(ctx, tx, run.ws, p.Issue, p.Hash)
 			if err != nil {
 				return stepResult{}, err
 			}
 			if !ok {
-				return stepResult{}, nil
+				waiting = true
+				continue
 			}
 		}
+		if !run.test { // a test run must never publish
+			if err := queuePost(ctx, tx, run, connID, p); err != nil {
+				return stepResult{}, err
+			}
+		}
+		queued[p.Issue] = queuedPost{Platforms: p.Platforms, At: p.At, Images: len(p.Media)}
 	}
-	summary := make([]any, 0, len(posts))
-	queued := 0
-	for _, p := range posts {
+	// Failing commits the transaction, so approved posts stay queued.
+	if allFinished && len(problems) > 0 {
+		return broken(), nil
+	}
+	if waiting || !allFinished {
+		return stepResult{}, nil
+	}
+	summary := make([]any, 0, len(queued))
+	total := 0
+	for _, c := range children {
+		q, ok := queued[c.ID]
+		if !ok {
+			continue
+		}
 		summary = append(summary, map[string]any{
-			"issue": util.UUIDToString(p.Issue), "plataformas": p.Platforms, "publicar_em": p.At.Format(time.RFC3339), "imagens": len(p.Media),
+			"issue": util.UUIDToString(c.ID), "plataformas": q.Platforms, "publicar_em": q.At.Format(time.RFC3339), "imagens": q.Images,
 		})
-		if run.test {
-			continue // a test run must never publish
-		}
-		mediaJSON, err := json.Marshal(p.Media)
-		if err != nil {
-			return stepResult{}, err
-		}
-		for _, platform := range p.Platforms {
-			tag, err := tx.Exec(ctx, `
-				INSERT INTO ext_social_post (workspace_id, connection_id, run_id, issue_id, platform, caption, media, scheduled_for)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-				ON CONFLICT (run_id, issue_id, platform) DO NOTHING`,
-				run.ws, connID, run.id, p.Issue, platform, p.Caption, mediaJSON, p.At)
-			if err != nil {
-				return stepResult{}, fmt.Errorf("queue post: %w", err)
-			}
-			queued += int(tag.RowsAffected())
+		if !run.test {
+			total += len(q.Platforms)
 		}
 	}
 	return finished(map[string]any{
-		"enfileirados": queued, "posts": summary, "conexao": connName, "simulado": run.test,
+		"enfileirados": total, "posts": summary, "conexao": connName, "simulado": run.test,
 	}), nil
+}
+
+// queuedPost is one issue already in the publishing queue of a run.
+type queuedPost struct {
+	Platforms []string
+	At        time.Time
+	Images    int
+}
+
+// queuedPosts lists, per issue, what this run already queued.
+func queuedPosts(ctx context.Context, tx pgx.Tx, runID pgtype.UUID) (map[pgtype.UUID]queuedPost, error) {
+	rows, err := tx.Query(ctx, `SELECT issue_id, platform, scheduled_for, media FROM ext_social_post WHERE run_id = $1 ORDER BY platform`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list queued posts: %w", err)
+	}
+	type row struct {
+		Issue    pgtype.UUID
+		Platform string
+		At       time.Time
+		Media    []byte
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		return nil, fmt.Errorf("read queued posts: %w", err)
+	}
+	out := make(map[pgtype.UUID]queuedPost, len(found))
+	for _, r := range found {
+		media, err := parseSocialMedia(r.Media)
+		if err != nil {
+			return nil, err
+		}
+		q := out[r.Issue]
+		q.Platforms, q.At, q.Images = append(q.Platforms, r.Platform), r.At, len(media)
+		out[r.Issue] = q
+	}
+	return out, nil
+}
+
+// queuePost adds one row per platform to the publishing queue.
+func queuePost(ctx context.Context, tx pgx.Tx, run flowRun, connID pgtype.UUID, p plannedPost) error {
+	mediaJSON, err := json.Marshal(p.Media)
+	if err != nil {
+		return err
+	}
+	for _, platform := range p.Platforms {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ext_social_post (workspace_id, connection_id, run_id, issue_id, platform, caption, media, scheduled_for)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (run_id, issue_id, platform) DO NOTHING`,
+			run.ws, connID, run.id, p.Issue, platform, p.Caption, mediaJSON, p.At); err != nil {
+			return fmt.Errorf("queue post: %w", err)
+		}
+	}
+	return nil
 }
 
 // parseSocialMedia decodes ext_social_post.media.

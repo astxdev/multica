@@ -54,7 +54,8 @@ type TaskOutcome struct {
 
 // FlowEngine advances flow runs.
 type FlowEngine struct {
-	// RequireClientApproval holds publish_social until the client approved every post.
+	// RequireClientApproval makes publish_social queue each post only after the
+	// client approved it.
 	RequireClientApproval bool
 	Pool                  *pgxpool.Pool
 	// Hermes delivers the links of send_approval; nil when sending is off.
