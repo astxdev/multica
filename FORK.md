@@ -50,7 +50,7 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - `FF_EXT_GUARDRAILS=true`: perfis de guardrail, aprovação humana e teto de custo
 - `FF_EXT_VERSIONS=true`: ficha do agente, versões de skills e de agentes, histórico de execuções
 - `FF_EXT_FLOWS=true`: fluxos de agentes (canvas, executor, webhook em `/api/ext-hooks/{token}` e agenda)
-- `FF_EXT_CLIENT_APPROVAL=true`: o nó de publicar só enfileira posts aprovados pelo cliente. Desligada também no compose: ao ligar, fluxos com publicação passam a esperar o cliente. Envio e lembrete por WhatsApp: `deploy/ext/HERMES.md`
+- `FF_EXT_CLIENT_APPROVAL=true`: o nó de publicar só enfileira posts aprovados pelo cliente, cada um assim que aprovado (o nó conclui quando todos estiverem na fila, publicados ou cancelados). Desligada também no compose: ao ligar, fluxos com publicação passam a esperar o cliente. Envio e lembrete por WhatsApp: `deploy/ext/HERMES.md`
 
 ## Status "published" e regras da publicação
 
