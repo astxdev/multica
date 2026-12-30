@@ -32,6 +32,7 @@ const (
 	approvalPending  = "pending"
 	approvalApproved = "approved"
 	approvalChanges  = "changes_requested"
+	approvalRejected = "rejected"
 )
 
 // clientApprovalTTL is how long a link can be answered.

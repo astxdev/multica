@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -184,54 +185,77 @@ func commentAndMention(ctx context.Context, pool *pgxpool.Pool, tasks *service.T
 	return nil
 }
 
-// commentClientDecision writes the client's answer on the post issue. It does
-// not wake any agent: the client's text is information for the team, never an
-// instruction.
-// Then it moves the issue: done when approved, blocked when changes are asked.
-func commentClientDecision(pool *pgxpool.Pool, bus *events.Bus, apply func(context.Context, pgtype.UUID, pgtype.UUID, bool) error) func(context.Context, ext.ClientDecision) error {
+// commentClientDecision writes the client's answer on the post issue and moves
+// it: done when approved, cancelled when rejected, blocked when changes are
+// asked. With the auto adjust flag on, a change request also wakes the agent
+// that made the art; otherwise no agent is woken by the client's text.
+func commentClientDecision(pool *pgxpool.Pool, bus *events.Bus, tasks *service.TaskService, flags *featureflag.Service, apply func(context.Context, pgtype.UUID, pgtype.UUID, ext.ClientAnswer) error) func(context.Context, ext.ClientDecision) error {
 	return func(ctx context.Context, d ext.ClientDecision) error {
-		content := "✅ Cliente aprovou o post (" + d.ContactName + ")."
-		if !d.Approved {
-			content = "✏️ Cliente pediu ajuste (" + d.ContactName + "):"
-		}
-		if d.Feedback != "" {
-			content += "\n\n> " + strings.ReplaceAll(d.Feedback, "\n", "\n> ")
+		content := ext.DecisionComment(d)
+		var adjuster pgtype.UUID
+		if d.Answer == ext.AnswerChanges && ext.AutoAdjustEnabled(ctx, flags) {
+			id, name, ok, err := ext.DeliveryAgent(ctx, pool, d.WorkspaceID, d.IssueID)
+			if err != nil {
+				slog.Error("client approval: no automatic adjustment", "error", err)
+			} else if ok {
+				adjuster = id
+				content += "\n\n" + ext.AdjustRequest(id, name)
+			}
 		}
 		queries := db.New(pool)
 		issue, err := queries.GetIssue(ctx, d.IssueID)
 		if err != nil {
 			return err
 		}
-		comment, err := queries.CreateComment(ctx, db.CreateCommentParams{
-			IssueID:     d.IssueID,
-			WorkspaceID: d.WorkspaceID,
-			AuthorType:  "member",
-			AuthorID:    d.RequestedBy,
-			Content:     content,
-			Type:        "comment",
-		})
+		// post writes a comment on the post issue in the name of who sent the link.
+		post := func(text string) (db.Comment, error) {
+			comment, err := queries.CreateComment(ctx, db.CreateCommentParams{
+				IssueID:     d.IssueID,
+				WorkspaceID: d.WorkspaceID,
+				AuthorType:  "member",
+				AuthorID:    d.RequestedBy,
+				Content:     text,
+				Type:        "comment",
+			})
+			if err != nil {
+				return db.Comment{}, err
+			}
+			bus.Publish(events.Event{
+				Type:        protocol.EventCommentCreated,
+				WorkspaceID: util.UUIDToString(d.WorkspaceID),
+				ActorType:   "member",
+				ActorID:     util.UUIDToString(d.RequestedBy),
+				Payload: map[string]any{
+					"comment": map[string]any{
+						"id":          util.UUIDToString(comment.ID),
+						"issue_id":    util.UUIDToString(comment.IssueID),
+						"author_type": comment.AuthorType,
+						"author_id":   util.UUIDToString(comment.AuthorID),
+						"content":     comment.Content,
+						"type":        comment.Type,
+						"created_at":  comment.CreatedAt.Time.Format("2006-01-02T15:04:05Z"),
+					},
+					"issue_title":  issue.Title,
+					"issue_status": issue.Status,
+				},
+			})
+			return comment, nil
+		}
+		comment, err := post(content)
 		if err != nil {
 			return err
 		}
-		bus.Publish(events.Event{
-			Type:        protocol.EventCommentCreated,
-			WorkspaceID: util.UUIDToString(d.WorkspaceID),
-			ActorType:   "member",
-			ActorID:     util.UUIDToString(d.RequestedBy),
-			Payload: map[string]any{
-				"comment": map[string]any{
-					"id":          util.UUIDToString(comment.ID),
-					"issue_id":    util.UUIDToString(comment.IssueID),
-					"author_type": comment.AuthorType,
-					"author_id":   util.UUIDToString(comment.AuthorID),
-					"content":     comment.Content,
-					"type":        comment.Type,
-					"created_at":  comment.CreatedAt.Time.Format("2006-01-02T15:04:05Z"),
-				},
-				"issue_title":  issue.Title,
-				"issue_status": issue.Status,
-			},
-		})
-		return apply(ctx, d.WorkspaceID, d.IssueID, d.Approved)
+		if err := apply(ctx, d.WorkspaceID, d.IssueID, d.Answer); err != nil || !adjuster.Valid {
+			return err
+		}
+		// After the status change, so the agent's own updates come last.
+		if _, err := tasks.EnqueueTaskForMention(ctx, issue, adjuster, comment.ID); err != nil && !errors.Is(err, service.ErrDuplicatePendingTask) {
+			// The request above reads as if the agent were working on it.
+			if _, noteErr := post("⚠️ Não consegui acionar o agente para este ajuste: confira o runtime dele e mencione-o de novo, ou ajuste à mão."); noteErr != nil {
+				slog.Error("client approval: could not report the failed adjustment", "error", noteErr)
+			}
+			return fmt.Errorf("start the adjustment: %w", err)
+		}
+		return nil
 	}
 }

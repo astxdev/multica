@@ -109,7 +109,7 @@ func TestClientApprovalGatesPublishing(t *testing.T) {
 	if w := s.call(http.MethodPost, token, url.Values{"decision": {"changes"}, "content": {hash}}, &decisions); w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("changes without text: %d", w.Code)
 	}
-	if w := s.call(http.MethodPost, token, url.Values{"decision": {"approve"}, "content": {hash}}, &decisions); w.Code != http.StatusOK || len(decisions) != 1 || !decisions[0].Approved {
+	if w := s.call(http.MethodPost, token, url.Values{"decision": {"approve"}, "content": {hash}}, &decisions); w.Code != http.StatusOK || len(decisions) != 1 || decisions[0].Answer != AnswerApproved {
 		t.Fatalf("approve: %d %+v", w.Code, decisions)
 	}
 	// A second answer changes nothing.

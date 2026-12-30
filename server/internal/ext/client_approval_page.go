@@ -32,11 +32,26 @@ const maxFeedbackRunes = 2000
 //go:embed approval_assets
 var approvalAssets embed.FS
 
+// ClientAnswer is one of the three things a client can say about a post.
+type ClientAnswer string
+
+const (
+	// AnswerApproved publishes the post exactly as shown.
+	AnswerApproved ClientAnswer = approvalApproved
+	// AnswerChanges keeps the post but asks for adjustments.
+	AnswerChanges ClientAnswer = approvalChanges
+	// AnswerRejected drops the post: it is neither adjusted nor published.
+	AnswerRejected ClientAnswer = approvalRejected
+)
+
 // ClientDecision is what the client answered, for the issue timeline.
 type ClientDecision struct {
 	WorkspaceID, IssueID, RequestedBy pgtype.UUID
 	ContactName, Feedback             string
-	Approved                          bool
+	Answer                            ClientAnswer
+	// AlreadyOnNetwork marks a rejected post that Meta already holds or
+	// published, which only a person can remove.
+	AlreadyOnNetwork bool
 }
 
 // ApprovalPage serves /api/ext-approval/{token}. The token is the only
@@ -74,6 +89,7 @@ const (
 	cardOpen     = "open"
 	cardApproved = "approved"
 	cardChanges  = "changes"
+	cardRejected = "rejected"
 	cardGone     = "gone"
 )
 
@@ -115,7 +131,7 @@ var approvalTemplate = template.Must(template.New("approval").Funcs(template.Fun
 @font-face{font-family:Archivo;src:url(/api/ext-approval-assets/archivo.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:Plex;src:url(/api/ext-approval-assets/plexmono-400.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:Plex;src:url(/api/ext-approval-assets/plexmono-500.woff2) format("woff2");font-weight:500;font-display:swap}
-:root{--navy:#192741;--paper:#F5F3F2;--line:rgba(25,39,65,.16);--soft:rgba(25,39,65,.66);--ok:#1F7A4D;--warn:#9A5B00}
+:root{--navy:#192741;--paper:#F5F3F2;--line:rgba(25,39,65,.16);--soft:rgba(25,39,65,.66);--ok:#1F7A4D;--warn:#9A5B00;--bad:#A3231B}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--paper);color:var(--navy);font:16px/1.55 Archivo,system-ui,sans-serif}
@@ -152,16 +168,22 @@ button{font:500 .82rem/1.3 Plex,ui-monospace,monospace;text-transform:uppercase;
 button:active{opacity:.75}
 :focus-visible{outline:3px solid #5B7BD5;outline-offset:2px}
 .badge{display:inline-block;padding:.3rem .6rem;border:1px solid currentColor;font-weight:500}
-.approved{color:var(--ok)}.changes,.gone{color:var(--warn)}
+.approved{color:var(--ok)}.changes,.gone{color:var(--warn)}.rejected{color:var(--bad)}
 .said{margin:.8rem 0 0;padding-left:.8rem;border-left:3px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
 .note{background:#fff;border:1px solid var(--line);border-left:4px solid var(--navy);padding:1rem;margin:0 0 1.25rem;font-weight:600}
-.error{color:#A3231B;font-weight:600;margin:0 0 .8rem}
+.error{color:var(--bad);font-weight:600;margin:0 0 .8rem}
 details{border:1px solid var(--navy);background:#fff}
 summary{cursor:pointer;padding:1.1rem 1rem;text-align:center;list-style:none}
 summary::-webkit-details-marker{display:none}
 details div{padding:0 1rem 1rem}
 footer{color:var(--soft);text-align:center;padding:1.5rem 0 0}
-@media (min-width:30rem){.actions{grid-template-columns:1fr 1fr}.actions .ok{order:2}}
+button small,summary small{display:block;margin-top:.3rem;font:400 .85rem/1.35 Archivo,system-ui,sans-serif;text-transform:none;letter-spacing:0}
+.need{display:none}
+textarea:placeholder-shown~.actions .fix{border-style:dashed;color:var(--soft);cursor:not-allowed}
+textarea:placeholder-shown~.actions .need{display:block;font-weight:600;color:var(--navy)}
+.reject{margin-top:.6rem;border-color:var(--bad);color:var(--bad)}
+.reject p{color:var(--navy)}
+.danger{background:var(--bad);border-color:var(--bad);color:#fff}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style></head><body id="topo">
 <header><div class="wrap">
@@ -194,11 +216,16 @@ footer{color:var(--soft);text-align:center;padding:1.5rem 0 0}
 <input type="hidden" name="item" value="{{.ID}}">
 <input type="hidden" name="content" value="{{.Hash}}">
 <label class="mono" for="c-{{.ID}}">Comentário (obrigatório para pedir ajuste)</label>
-<textarea id="c-{{.ID}}" name="feedback" maxlength="2000" placeholder="Ex.: trocar a segunda foto, ajustar o horário…">{{.Feedback}}</textarea>
+<textarea id="c-{{.ID}}" name="feedback" maxlength="2000" required placeholder="Ex.: trocar a segunda foto, ajustar o horário…">{{.Feedback}}</textarea>
 <div class="actions">
-<button class="ok" name="decision" value="approve">✓ Aprovar</button>
-<button class="no" name="decision" value="changes">Pedir ajuste</button>
+<button class="ok" name="decision" value="approve" formnovalidate>✓ Aprovar<small>Publica exatamente como está, sem nenhum ajuste.</small></button>
+<button class="no fix" name="decision" value="changes">✎ Pedir ajuste<small>O post é bom, só precisa mudar algo.</small><small class="need">Escreva o comentário para liberar.</small></button>
 </div>
+<details class="reject">
+<summary><span class="mono">✕ Reprovar</span><small>Este post não deve ser usado.</small></summary>
+<div><p>Ele é cancelado: não será ajustado nem publicado. O comentário é opcional.</p>
+<button class="danger" name="decision" value="reject" formnovalidate>Sim, reprovar este post</button></div>
+</details>
 </form>
 </div>
 {{else}}
@@ -210,7 +237,7 @@ footer{color:var(--soft);text-align:center;padding:1.5rem 0 0}
 </article>{{end}}
 {{if gt .Open 1}}<details>
 <summary class="mono">Aprovar os {{.Open}} que faltam de uma vez</summary>
-<div><p>Confira todos antes. Essa resposta não pode ser desfeita por aqui.</p>
+<div><p>Confira todos antes: eles serão publicados exatamente como estão. Essa resposta não pode ser desfeita por aqui.</p>
 <form method="post" action="#topo">
 {{range .Cards}}{{if eq .State "open"}}<input type="hidden" name="content_{{.ID}}" value="{{.Hash}}">{{end}}{{end}}
 <button class="ok" name="decision" value="approve_all">✓ Sim, aprovar {{.Open}} posts</button>
@@ -286,6 +313,8 @@ func (p *ApprovalPage) load(w http.ResponseWriter, r *http.Request) (cards []*ap
 			card.State, card.Note, card.Feedback = cardApproved, "Aprovado", rec.Feedback
 		case rec.Status == approvalChanges:
 			card.State, card.Note, card.Feedback = cardChanges, "Ajuste pedido", rec.Feedback
+		case rec.Status == approvalRejected:
+			card.State, card.Note, card.Feedback = cardRejected, "Reprovado", rec.Feedback
 		case rec.Status != approvalPending || rec.IssueStatus == "cancelled" || time.Now().After(rec.ExpiresAt):
 			card.State, card.Note = cardGone, "Este link não vale mais. Peça um novo à agência."
 		default:
@@ -343,7 +372,7 @@ func (p *ApprovalPage) page(w http.ResponseWriter, status int, cards []*approval
 		switch c.State {
 		case cardOpen:
 			v.Open++
-		case cardApproved, cardChanges:
+		case cardApproved, cardChanges, cardRejected:
 			v.Answered++
 		}
 		if v.Name == "" {
@@ -370,8 +399,11 @@ func (p *ApprovalPage) page(w http.ResponseWriter, status int, cards []*approval
 	}
 	if len(cards) == 1 && v.Open == 0 && flash == "" {
 		msg := "Este post já foi aprovado. Obrigado!"
-		if cards[0].State == cardChanges {
+		switch cards[0].State {
+		case cardChanges:
 			msg = "Seu pedido de ajuste já foi recebido."
+		case cardRejected:
+			msg = "Este post foi reprovado e não será publicado."
 		}
 		p.render(w, status, approvalView{Message: msg})
 		return
@@ -418,7 +450,7 @@ func (p *ApprovalPage) decide(w http.ResponseWriter, r *http.Request) {
 		}
 		p.page(w, http.StatusGone, cards, card.Note)
 		return
-	case cardApproved, cardChanges:
+	case cardApproved, cardChanges, cardRejected:
 		p.page(w, http.StatusOK, cards, "")
 		return
 	}
@@ -442,8 +474,10 @@ func (p *ApprovalPage) decide(w http.ResponseWriter, r *http.Request) {
 			fail("Escreva no comentário o que precisa mudar.")
 			return
 		}
+	case "reject":
+		status = approvalRejected
 	default:
-		fail("Escolha aprovar ou pedir ajuste.")
+		fail("Escolha aprovar, pedir ajuste ou reprovar.")
 		return
 	}
 	if utf8.RuneCountInString(feedback) > maxFeedbackRunes {
@@ -461,8 +495,11 @@ func (p *ApprovalPage) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flash := "Post aprovado. Obrigado!"
-	if status == approvalChanges {
+	switch status {
+	case approvalChanges:
 		flash = "Pedido de ajuste enviado. Obrigado!"
+	case approvalRejected:
+		flash = "Post reprovado: ele não será publicado. Obrigado!"
 	}
 	p.page(w, http.StatusOK, cards, flash)
 }
@@ -501,17 +538,38 @@ func (p *ApprovalPage) record(ctx context.Context, card *approvalCard, status, f
 		return false, err
 	}
 	card.State, card.Note, card.Feedback = cardApproved, "Aprovado", feedback
-	if status == approvalChanges {
+	onNetwork := false
+	switch status {
+	case approvalChanges:
 		card.State, card.Note = cardChanges, "Ajuste pedido"
+	case approvalRejected:
+		card.State, card.Note = cardRejected, "Reprovado"
+		var qerr error
+		if onNetwork, qerr = p.unqueue(ctx, card.ws, card.issue); qerr != nil {
+			// The answer is saved and the issue still has to be cancelled.
+			slog.Error("client approval: could not take a rejected post out of the queue", "issue", util.UUIDToString(card.issue), "error", qerr)
+		}
 	}
 	if p.OnDecision != nil {
 		// The answer is already saved; a failed comment must not ask the client again.
 		if err := p.OnDecision(ctx, ClientDecision{
 			WorkspaceID: card.ws, IssueID: card.issue, RequestedBy: card.createdBy,
-			ContactName: card.contactName, Feedback: feedback, Approved: status == approvalApproved,
+			ContactName: card.contactName, Feedback: feedback, Answer: ClientAnswer(status), AlreadyOnNetwork: onNetwork,
 		}); err != nil {
 			slog.Error("client approval: could not comment on the issue", "error", err)
 		}
 	}
 	return true, nil
+}
+
+// unqueue drops what an earlier approval of a now rejected post had queued. It
+// reports true when Meta already holds or published it.
+func (p *ApprovalPage) unqueue(ctx context.Context, ws, issue pgtype.UUID) (onNetwork bool, err error) {
+	err = p.DB.QueryRow(ctx, `
+		WITH removed AS (
+			DELETE FROM ext_social_post WHERE workspace_id = $1 AND issue_id = $2 AND status = 'queued'
+		)
+		SELECT EXISTS (SELECT 1 FROM ext_social_post WHERE workspace_id = $1 AND issue_id = $2 AND status IN ('scheduled', 'published'))`,
+		ws, issue).Scan(&onNetwork)
+	return onNetwork, err
 }

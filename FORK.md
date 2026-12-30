@@ -10,6 +10,7 @@ O que este fork (astx) acrescenta ao Multica e onde ele encosta no código do up
 | `server/internal/ext/client/`, `client_*.go` | Ficha do cliente (marca, pastas do Drive, arquivos, catálogo) e a API `/api/ext-brand` lida pelos agentes |
 | `deploy/ext/import-astx.py` | Recria clientes a partir de um backup do banco da plataforma ASTX |
 | `server/internal/ext/client_approval*.go` | Aprovação do post pelo cliente: links, página pública `/api/ext-approval/{token}` e barreira no nó de publicar |
+| `server/internal/ext/client_adjust.go` | O que a resposta do cliente vira na issue: comentário e, no pedido de ajuste, tarefa para o agente que fez a arte |
 | `server/migrations/9001_*` em diante | Tabelas `ext_*` (migrations do fork começam em 9001) |
 | `server/pkg/db/generated/ext_dbtx.go` | Expõe o `DBTX` do sqlc para o módulo `ext`. Arquivo próprio dentro de um diretório gerado |
 | `packages/ext-agents/` | Abas "Modelos e limites", "Guardrails", "Equipe de agentes", "Versões de skills", "Execuções" e "Fluxos" nas Configurações do app web |
@@ -51,6 +52,7 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - `FF_EXT_VERSIONS=true`: ficha do agente, versões de skills e de agentes, histórico de execuções
 - `FF_EXT_FLOWS=true`: fluxos de agentes (canvas, executor, webhook em `/api/ext-hooks/{token}` e agenda)
 - `FF_EXT_CLIENT_APPROVAL=true`: o nó de publicar só enfileira posts aprovados pelo cliente, cada um assim que aprovado (o nó conclui quando todos estiverem na fila, publicados ou cancelados). Desligada também no compose: ao ligar, fluxos com publicação passam a esperar o cliente. Envio e lembrete por WhatsApp: `deploy/ext/HERMES.md`
+- `FF_EXT_CLIENT_AUTO_ADJUST=true`: um pedido de ajuste do cliente aciona o agente que entregou a última arte ou vídeo do post; o resultado volta para a revisão interna e nada é reenviado sozinho. O texto do cliente vem de um link público: ele vai citado, sem menções, e a tarefa se limita àquele post, o que reduz mas não elimina o risco de instrução maliciosa. Desligada por padrão.
 
 ## Status "published" e regras da publicação
 

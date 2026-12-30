@@ -65,7 +65,7 @@ func linkState(ctx context.Context, tx pgx.Tx, ws, issue pgtype.UUID, hash strin
 	err = tx.QueryRow(ctx, `
 		SELECT
 		  COALESCE(bool_or(status = 'pending' AND expires_at > now() AND (sent_at IS NOT NULL OR send_error = '')), false),
-		  COALESCE(bool_or(status IN ('approved', 'changes_requested')), false)
+		  COALESCE(bool_or(status IN ('approved', 'changes_requested', 'rejected')), false)
 		FROM ext_client_approval WHERE workspace_id = $1 AND issue_id = $2 AND content_hash = $3`,
 		ws, issue, hash).Scan(&sent, &answered)
 	return sent, answered, err

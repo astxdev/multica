@@ -9,16 +9,20 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/ext"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // ApplyClientDecision moves a post issue to done when the client approves it,
-// or to blocked when they ask for changes.
-func (h *Handler) ApplyClientDecision(ctx context.Context, workspace, issue pgtype.UUID, approved bool) error {
+// to cancelled when they reject it, or to blocked when they ask for changes.
+func (h *Handler) ApplyClientDecision(ctx context.Context, workspace, issue pgtype.UUID, answer ext.ClientAnswer) error {
 	status := "blocked"
-	if approved {
+	switch answer {
+	case ext.AnswerApproved:
 		status = "done"
+	case ext.AnswerRejected:
+		status = "cancelled"
 	}
 	return h.setExtIssueStatus(ctx, workspace, issue, status, "client_approval")
 }
