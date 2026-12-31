@@ -1,0 +1,9 @@
+# FORK: one reading of the Claude subscription limit. See claude-limit.sh.
+[Unit]
+Description=Read the Claude subscription limit for Multica
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/multica-ext/claude-limit.sh
+TimeoutStartSec=180

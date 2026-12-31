@@ -145,6 +145,25 @@ describe("estimateCost", () => {
     expect(cost).toBeCloseTo(10 + 50 + 1 + 12.5, 5);
   });
 
+  // FORK
+  it.each([
+    ["claude-opus-5-6", 4 + 20 + 0.2 + 5],
+    ["claude-opus-5-5", 4 + 20 + 0.2 + 5],
+    ["claude-sonnet-5-6", 2 + 10 + 0.1 + 2.5],
+    ["claude-sonnet-5-5[1m]", 2 + 10 + 0.1 + 2.5],
+    ["claude-haiku-5-5", 0.1 + 0.5 + 0.01 + 0.125],
+  ])("prices %s", (model, expected) => {
+    const cost = estimateCost({
+      ...zeroUsage,
+      model,
+      input_tokens: 1_000_000,
+      output_tokens: 1_000_000,
+      cache_read_tokens: 1_000_000,
+      cache_write_tokens: 1_000_000,
+    });
+    expect(cost).toBeCloseTo(expected, 5);
+  });
+
   it("prices Claude Sonnet 5 at Anthropic's intro $2 / $10 tier", () => {
     const cost = estimateCost({
       ...zeroUsage,

@@ -33,6 +33,8 @@ func (a *API) mountFlows(r chi.Router) {
 		r.Get("/flows", a.listFlows)
 		r.Get("/flow-reports", a.flowReport)
 		r.Get("/flow-costs", a.flowCosts)
+		r.Get("/claude-subscription", a.subscriptionReport)
+		r.Put("/claude-subscription", a.saveSubscription)
 		r.Post("/flows", a.createFlow)
 		r.Get("/flows/{id}", a.getFlow)
 		r.Put("/flows/{id}", a.updateFlow)

@@ -201,6 +201,14 @@ const MODEL_PRICING: Record<
   "claude-fable-5":     { input: 10,   output: 50,   cacheRead: 1.00, cacheWrite: 12.50 },
   "claude-opus-5":      { input: 5,    output: 25,   cacheRead: 0.50, cacheWrite: 6.25 },
   "claude-haiku-4-5":   { input: 1,    output: 5,    cacheRead: 0.10, cacheWrite: 1.25 },
+
+  // -- FORK: the 5.5 and 5.6 models, from Anthropic's price page. Haiku 5.5
+  //    charges more above 100K prompt tokens; this is the base tier. --
+  "claude-opus-5-6":     { input: 4,    output: 20,   cacheRead: 0.20, cacheWrite: 5 },
+  "claude-opus-5-5":     { input: 4,    output: 20,   cacheRead: 0.20, cacheWrite: 5 },
+  "claude-sonnet-5-6":   { input: 2,    output: 10,   cacheRead: 0.10, cacheWrite: 2.50 },
+  "claude-sonnet-5-5":   { input: 2,    output: 10,   cacheRead: 0.10, cacheWrite: 2.50 },
+  "claude-haiku-5-5":    { input: 0.10, output: 0.50, cacheRead: 0.01, cacheWrite: 0.125 },
   "claude-sonnet-4-5":  { input: 3,    output: 15,   cacheRead: 0.30, cacheWrite: 3.75 },
   "claude-sonnet-4-6":  { input: 3,    output: 15,   cacheRead: 0.30, cacheWrite: 3.75 },
   "claude-opus-4-5":    { input: 5,    output: 25,   cacheRead: 0.50, cacheWrite: 6.25 },

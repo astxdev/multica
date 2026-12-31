@@ -2,8 +2,8 @@
  * @file reports-view.tsx
  * @description The "Relatórios" tab of the flows page.
  *
- * Responsibility: show what each flow spent, how long it took and what failed
- * in a period. Copy is pt-BR.
+ * Responsibility: show the Claude subscription and, for a period, what each
+ * flow spent, how long it took and what failed. Copy is pt-BR.
  * Layer: web (fork package)
  */
 "use client";
@@ -14,6 +14,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { extKeys } from "./keys";
 import { durationLabel, reportsApi, summarize, tokensLabel, usdLabel, type FlowReport, type Pricing } from "./reports-api";
 import { Empty, Section, Stat } from "./shared";
+import { SubscriptionSection } from "./subscription-section";
 
 const PERIODS = [7, 30, 90];
 
@@ -66,6 +67,7 @@ export function FlowReportsView({ wsId, pricing }: { wsId: string; pricing: Pric
           </Button>
         ))}
       </div>
+      <SubscriptionSection wsId={wsId} pricing={pricing} days={days} />
       {report.isLoading && <Empty>Carregando…</Empty>}
       {!report.isLoading && !data && <Empty>Não foi possível carregar o relatório.</Empty>}
       {data && report.data && (
