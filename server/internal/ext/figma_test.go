@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,7 +65,10 @@ type figmaHarness struct {
 	files  map[string][]byte // attachment id -> stored bytes
 	status int
 	calls  int
-	art    *ArtSync
+	// largest is the most frames one export call asked for.
+	largest int
+	mu      sync.Mutex // the export calls run in parallel
+	art     *ArtSync
 }
 
 func newFigmaHarness(t *testing.T, s *socialHarness) *figmaHarness {
@@ -80,7 +84,10 @@ func newFigmaHarness(t *testing.T, s *socialHarness) *figmaHarness {
 			_, _ = w.Write(f.frames[node])
 			return
 		}
+		f.mu.Lock()
 		f.calls++
+		f.largest = max(f.largest, len(strings.Split(r.URL.Query().Get("ids"), ",")))
+		f.mu.Unlock()
 		if f.status != http.StatusOK || r.Header.Get("X-Figma-Token") != "figd_test" {
 			w.WriteHeader(max(f.status, http.StatusForbidden))
 			return
@@ -217,6 +224,38 @@ func TestFigmaSyncDeliversOnlyWhatChanged(t *testing.T) {
 	manual := testPNG(60, png.DefaultCompression)
 	f.store(issue, pgtype.UUID{}, manual)
 	same(manual)
+}
+
+// A batch of carousels is too slow to render in one call.
+func TestFigmaSyncSplitsLargeExports(t *testing.T) {
+	f := newFigmaHarness(t, newSocialHarness(t, "IG1"))
+	f.saveToken()
+	future := time.Now().Add(48 * time.Hour)
+	var issues []pgtype.UUID
+	var want [][][]byte
+	for post := 1; post <= 3; post++ {
+		var nodes []string
+		var images [][]byte
+		for slide := 1; slide <= 7; slide++ {
+			node := fmt.Sprintf("%d:%d", post, slide)
+			f.frames[node] = testPNG(uint8(post*10+slide), png.DefaultCompression)
+			nodes, images = append(nodes, node), append(images, f.frames[node])
+		}
+		issues = append(issues, f.child(fmt.Sprintf("post %d", post), "in_review_internal", postBlock(future, figmaExtra(nodes...))))
+		want = append(want, images)
+	}
+
+	if _, err := f.art.Sync(context.Background(), f.ws, f.ws, issues); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls != 3 || f.largest != framesPerRender {
+		t.Fatalf("21 frames: %d calls, the largest with %d", f.calls, f.largest)
+	}
+	for i, issue := range issues {
+		if !slices.EqualFunc(f.published(issue), want[i], bytes.Equal) {
+			t.Fatalf("post %d does not show its own frames in order", i+1)
+		}
+	}
 }
 
 func TestFigmaSyncLeavesOtherPostsAlone(t *testing.T) {

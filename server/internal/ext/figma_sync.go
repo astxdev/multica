@@ -12,16 +12,28 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"log/slog"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// figmaSyncTimeout bounds one sync: the flow executor waits for it.
-const figmaSyncTimeout = 90 * time.Second
+const (
+	// figmaSyncTimeout bounds one sync: the flow executor waits for it.
+	figmaSyncTimeout = 4 * time.Minute
+	// framesPerRender and parallelRenders split a large export. Figma renders
+	// every requested frame before answering, and some forty in one call took
+	// more than a minute. The endpoint only allows 10 to 20 calls a minute, so
+	// the chunks cannot be small either.
+	framesPerRender = 8
+	parallelRenders = 4
+)
 
 // ArtFile is one exported slide.
 type ArtFile struct {
@@ -146,16 +158,12 @@ func (s *ArtSync) Sync(ctx context.Context, ws, author pgtype.UUID, issues []pgt
 	if err != nil {
 		return nil, err
 	}
-	rendered := map[figmaFrame][]byte{}
-	for _, file := range files {
-		images, err := s.Figma.render(ctx, token, file, nodes[file])
-		if err != nil {
-			return nil, err
-		}
-		for node, data := range images {
-			rendered[figmaFrame{file, node}] = data
-		}
+	started := time.Now()
+	rendered, err := s.renderAll(ctx, token, files, nodes)
+	if err != nil {
+		return nil, err
 	}
+	slog.Info("figma: exported", "frames", len(rendered), "took", time.Since(started).Round(time.Second))
 
 	for _, p := range plans {
 		art := make([]ArtFile, len(p.frames))
@@ -172,6 +180,32 @@ func (s *ArtSync) Sync(ctx context.Context, ws, author pgtype.UUID, issues []pgt
 		results[p.result].Changed = true
 	}
 	return results, nil
+}
+
+// renderAll exports the frames of every file, a few calls at a time. The first
+// failure cancels the others.
+func (s *ArtSync) renderAll(ctx context.Context, token string, files []string, nodes map[string][]string) (map[figmaFrame][]byte, error) {
+	var mu sync.Mutex
+	rendered := map[figmaFrame][]byte{}
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(parallelRenders)
+	for _, file := range files {
+		for chunk := range slices.Chunk(nodes[file], framesPerRender) {
+			group.Go(func() error {
+				images, err := s.Figma.render(ctx, token, file, chunk)
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				for node, data := range images {
+					rendered[figmaFrame{file, node}] = data
+				}
+				return nil
+			})
+		}
+	}
+	return rendered, group.Wait()
 }
 
 // sameArt reports whether the current art already shows these images. It

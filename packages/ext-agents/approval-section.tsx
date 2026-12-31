@@ -109,6 +109,9 @@ function ApprovalSection({ issueId, hasPost, hasFigma, inReview }: { issueId: st
           </div>
         </>
       )}
+      {create.isPending && hasFigma && (
+        <p role="status" className="text-caption text-muted-foreground">Atualizando a arte pelo Figma e preparando o link…</p>
+      )}
       <div className="flex flex-wrap gap-2">
         {config.data?.client_approval_send && (
           <Button size="sm" disabled={create.isPending || blocked !== ""} onClick={() => create.mutate(true)}>

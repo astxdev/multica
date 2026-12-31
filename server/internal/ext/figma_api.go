@@ -97,6 +97,7 @@ func (a *API) syncArt(ctx context.Context, w http.ResponseWriter, ws, user pgtyp
 	// Finish even if the browser goes away, so a delivery is never cut in half.
 	results, err := a.Art.Sync(context.WithoutCancel(ctx), ws, user, issues)
 	if msg := userMessage(err); msg != "" {
+		slog.Warn("figma: sync refused", "reason", msg)
 		respondError(w, http.StatusUnprocessableEntity, msg)
 		return nil, false
 	}
