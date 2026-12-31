@@ -57,8 +57,10 @@ export function ApprovalBatchDialog(props: {
       () => toast.error("Não foi possível copiar: selecione o link e copie"),
     );
 
+  // A link made without sending is shown only once: closing while it is being
+  // made would lose it.
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !create.isPending) props.onClose(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{done ? `Link com ${done.count} posts` : "Enviar vários posts em um link"}</DialogTitle>
@@ -91,6 +93,11 @@ export function ApprovalBatchDialog(props: {
               </li>
             ))}
           </ul>
+        )}
+        {create.isPending && (
+          <p role="status" className="text-caption text-muted-foreground">
+            Atualizando as artes pelo Figma e preparando o link. Com muitos posts pode levar alguns minutos; deixe esta janela aberta.
+          </p>
         )}
         <DialogFooter>
           {done ? (

@@ -47,6 +47,10 @@ const nextConfig: NextConfig = {
   // a 500. Matches maxUploadSize in server/internal/handler/file.go.
   experimental: {
     proxyClientMaxBodySize: "100mb",
+    // FORK: sending posts for approval first exports their art from Figma, which
+    // takes minutes for a batch. Next gives up on the backend after 30 s by
+    // default. Longer than figmaSyncTimeout in server/internal/ext.
+    proxyTimeout: 5 * 60 * 1000,
   },
   ...(allowedDevOrigins && allowedDevOrigins.length > 0
     ? { allowedDevOrigins }

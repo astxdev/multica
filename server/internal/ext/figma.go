@@ -27,9 +27,10 @@ type Figma struct {
 	Client  *http.Client
 }
 
-// NewFigma is the production client.
+// NewFigma is the production client. One export call may wait for Figma to
+// render several frames while other calls run.
 func NewFigma() *Figma {
-	return &Figma{BaseURL: figmaAPI, Client: &http.Client{Timeout: time.Minute}}
+	return &Figma{BaseURL: figmaAPI, Client: &http.Client{Timeout: 2 * time.Minute}}
 }
 
 // userError is a problem the person can fix; its text is shown to them (pt-BR).
