@@ -8,6 +8,7 @@ O que este fork (astx) acrescenta ao Multica e onde ele encosta no código do up
 | --- | --- |
 | `server/internal/ext/` | Feature flags, catálogo de modelos, gateway LiteLLM, limite por runtime, API `/api/ext` |
 | `server/internal/ext/client/`, `client_*.go` | Ficha do cliente (marca, pastas do Drive, arquivos, catálogo) e a API `/api/ext-brand` lida pelos agentes |
+| `server/internal/ext/subscription_api.go`, `deploy/ext/claude-limit.*` | Limite da assinatura Claude e custo por cliente (ver seção abaixo) |
 | `deploy/ext/import-astx.py` | Recria clientes a partir de um backup do banco da plataforma ASTX |
 | `server/internal/ext/client_approval*.go` | Aprovação do post pelo cliente: links, página pública `/api/ext-approval/{token}` e barreira no nó de publicar |
 | `server/internal/ext/client_adjust.go` | O que a resposta do cliente vira na issue: comentário e, no pedido de ajuste, tarefa para o agente que fez a arte |
@@ -33,6 +34,7 @@ Todos levam um comentário `FORK:` (exceto JSON, que não aceita comentário). `
 | `server/internal/handler/ext_figma.go` | Arquivo próprio: grava no post, como comentário com anexos, a arte exportada do Figma |
 | `server/internal/service/task.go` | Hook `ClaimGuard` dentro da transação de claim; `SkillVersions` na entrega das skills |
 | `packages/core/api/client.ts` | Métodos `extRequest` e `extUpload` |
+| `packages/views/runtimes/utils.ts` | Preços dos modelos Claude 5.5 e 5.6 |
 | `apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx` | Injeta a aba via `extraAccountTabs` |
 | `apps/web/app/[workspaceSlug]/(dashboard)/layout.tsx` | Monta o botão flutuante de ajuda (o vídeo é um embed do YouTube) e preenche o espaço da lateral da issue |
 | `packages/views/issues/components/issue-detail.tsx` (+ `ext-issue-slot.tsx`, `index.ts`) | Espaço na lateral da issue, usado pela seção "Aprovação do cliente" |
@@ -118,6 +120,18 @@ docker compose -f docker-compose.selfhost.yml \
 ## Custo por nó dos fluxos
 
 A aba "Custos" de `/flows` (`GET /api/ext/flow-costs`) mostra tokens e custo por fluxo, nó, execução e modelo. A tarefa de um agente conta no nó que abriu a issue, inclusive as sub-issues criadas a partir dela; a tarefa acionada por um comentário do nó "Comentar nas sub-issues" conta nesse nó (o comentário traz a marca `flow-step:`); o passo de um fluxo chamado conta no nó que o chamou. A aba "Relatórios" usa a mesma regra. O valor é uma estimativa pela tabela de preços do app quando o runtime não informa o custo, e não inclui serviços fora dos modelos (ElevenLabs, Higgsfield, Pexels).
+
+## Assinatura Claude: limite e custo por cliente
+
+A aba "Relatórios" de `/flows` mostra quanto resta da sessão de 5 horas e da semana e divide a mensalidade entre os clientes (`GET/PUT /api/ext/claude-subscription`).
+
+- **Limite:** o timer `claude-limit.timer` roda na VPS a cada 30 minutos, faz uma chamada mínima no Haiku com o login do daemon e grava o percentual em `ext_claude_limit`. Instalação: copiar `claude-limit.sh` para `/opt/multica-ext/`, os dois arquivos do systemd para `/etc/systemd/system/` e `systemctl enable --now claude-limit.timer`. O percentual vem do evento `rate_limit_event`, que a Anthropic não documenta.
+- **Cliente:** a tarefa conta no cliente do projeto da issue (ou da issue pai); sem projeto, o app reconhece o cliente pelo nome do agente.
+- **Valores:** a mensalidade do período é dividida pelo consumo a preço de API. O "% do limite" estima a capacidade semanal a partir da última leitura com pelo menos 10% de uso; o uso fora do Multica é o percentual informado na tela. A conta do Claude é do servidor inteiro: com mais de um workspace, o limite aparece em todos.
+
+### Claude Code na VPS
+
+O daemon 0.4.43 encerra a tarefa no primeiro resultado, e o Claude Code 2.1.358 roda subagentes em segundo plano por padrão: a tarefa terminava antes da resposta, marcada como concluída. Por isso `/etc/systemd/system/multica-daemon.service.d/claude.conf` define `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, `ANTHROPIC_MODEL=claude-opus-5[1m]` (o padrão que os agentes já usavam) e `DISABLE_AUTOUPDATER=1`. Para voltar à versão anterior: mover `~multica/.local/bin/claude-2.1.220` para `claude`, apagar o `claude.conf`, `systemctl daemon-reload` e reiniciar o daemon.
 
 ## Limitações conhecidas
 

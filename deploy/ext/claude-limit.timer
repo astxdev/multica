@@ -1,0 +1,11 @@
+# FORK: reads the limit twice an hour. Install next to claude-limit.service in
+# /etc/systemd/system, then: systemctl enable --now claude-limit.timer
+[Unit]
+Description=Read the Claude subscription limit every 30 minutes
+
+[Timer]
+OnCalendar=*:0/30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

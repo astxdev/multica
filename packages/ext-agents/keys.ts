@@ -27,6 +27,7 @@ export const extKeys = {
   clients: (wsId: string) => ["ext", wsId, "clients"] as const,
   client: (wsId: string, id: string) => ["ext", wsId, "clients", id] as const,
   runs: (wsId: string) => ["ext", wsId, "runs"] as const,
+  subscription: (wsId: string, days: number) => ["ext", wsId, "subscription", days] as const,
   guardrailProfiles: (wsId: string) => ["ext", wsId, "guardrails", "profiles"] as const,
   guardrailAgents: (wsId: string) => ["ext", wsId, "guardrails", "agents"] as const,
   guardrailPolicy: (wsId: string) => ["ext", wsId, "guardrails", "policy"] as const,

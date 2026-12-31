@@ -67,6 +67,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"ext_social_account":                workspaceDelete, // FORK
 	"ext_figma_account":                 workspaceDelete, // FORK
 	"ext_figma_export":                  workspaceDelete, // FORK
+	"ext_subscription":                  workspaceDelete, // FORK
+	"ext_claude_limit":                  workspaceDeleteKeep,
 	"ext_client":                        workspaceDelete, // FORK
 	"ext_client_media_folder":           workspaceDelete, // FORK
 	"ext_client_file":                   workspaceDelete, // FORK
