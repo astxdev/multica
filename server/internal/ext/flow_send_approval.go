@@ -1,6 +1,8 @@
-// The send_approval flow node: moves the posts of an agent step to external
-// review and sends the client one WhatsApp link for them, together with the
-// other posts of the project that are still waiting to be sent.
+// The send_approval flow node: sends the client one WhatsApp link for the posts
+// of an agent step that a person moved to external review, together with the
+// other posts of the project in that status. It never moves a post there itself,
+// and stays running until every post of the step was sent or closed, so posts
+// that are ready later go out in a later link.
 //
 // It holds the posts for a grouping window and for business hours, so several
 // flows of one client end up in one message. There is no queue table: a post is
@@ -110,28 +112,51 @@ func otherUnsent(ctx context.Context, tx pgx.Tx, ws, project pgtype.UUID, skip [
 	return out, nil
 }
 
-// syncChildren refreshes from Figma the art of the posts the node may send. A
-// post the client already approved as it is stays untouched.
-func (e *FlowEngine) syncChildren(ctx context.Context, tx pgx.Tx, run flowRun, children []childIssue) error {
-	var issues []pgtype.UUID
+// stillToSend reports whether the run must keep waiting for a post that is not
+// in external review: it is still open and the client never got a link for it.
+func stillToSend(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, c childIssue) (bool, error) {
+	switch c.Status {
+	case externalReview, "done", "published", "cancelled":
+		return false, nil
+	}
+	var sent bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ext_client_approval
+		WHERE workspace_id = $1 AND issue_id = $2 AND sent_at IS NOT NULL)`, ws, c.ID).Scan(&sent)
+	return !sent, err
+}
+
+// needsArt are the posts the next link may carry, the only ones worth a call to
+// Figma: those without a link or an answer for their current content.
+func needsArt(ctx context.Context, tx pgx.Tx, ws pgtype.UUID, children []childIssue) ([]childIssue, error) {
+	var out []childIssue
 	for _, c := range children {
-		if c.Status == "cancelled" || c.Status == "published" {
-			continue
-		}
-		content, reason, err := postReadiness(ctx, tx, run.ws, c.ID, c.Description)
+		content, reason, err := postReadiness(ctx, tx, ws, c.ID, c.Description)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if reason == "" {
-			approved, err := isApproved(ctx, tx, run.ws, c.ID, content.hash())
+			sent, _, err := linkState(ctx, tx, ws, c.ID, content.hash())
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if approved {
+			approved, err := isApproved(ctx, tx, ws, c.ID, content.hash())
+			if err != nil {
+				return nil, err
+			}
+			if sent || approved {
 				continue
 			}
 		}
-		issues = append(issues, c.ID)
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// syncChildren refreshes from Figma the art of the posts about to be sent.
+func (e *FlowEngine) syncChildren(ctx context.Context, tx pgx.Tx, run flowRun, children []childIssue) error {
+	issues := make([]pgtype.UUID, len(children))
+	for i, c := range children {
+		issues[i] = c.ID
 	}
 	_, err := e.Art.Sync(ctx, run.ws, run.createdBy, issues)
 	return err
@@ -150,10 +175,11 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 	if failure != "" {
 		return failed(failure), nil
 	}
-	if !childrenFinished(children) {
+	// A test run sends nothing, so it must not wait for a person.
+	if run.test && !childrenFinished(children) {
 		return stepResult{}, nil
 	}
-	if !run.test && (e.Hermes == nil || e.SendToReview == nil) {
+	if !run.test && e.Hermes == nil {
 		return failed("o envio pelo WhatsApp não está configurado no servidor"), nil
 	}
 
@@ -177,20 +203,48 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 		}
 	}
 
+	// Until ends the grouping window of the next link; the counters add up the
+	// links already sent by this step.
 	var input struct {
-		Until time.Time `json:"ate"`
+		Until   time.Time `json:"ate"`
+		Sent    int       `json:"enviados"`
+		Links   int       `json:"links"`
+		Contact string    `json:"contato"`
 	}
 	if len(step.Input) > 0 {
 		if err := json.Unmarshal(step.Input, &input); err != nil {
 			return stepResult{}, fmt.Errorf("decode wait: %w", err)
 		}
 	}
-	// On its first look, which follows the internal approval: what is in Figma
-	// now is what goes to the client.
+	ready := children
+	waiting := 0
+	if !run.test {
+		ready = nil
+		for _, c := range children {
+			if c.Status == externalReview {
+				ready = append(ready, c)
+				continue
+			}
+			open, err := stillToSend(ctx, tx, run.ws, c)
+			if err != nil {
+				return stepResult{}, err
+			}
+			if open {
+				waiting++
+			}
+		}
+	}
+	var art []childIssue
 	if input.Until.IsZero() && !run.test && e.Art != nil {
+		if art, err = needsArt(ctx, tx, run.ws, ready); err != nil {
+			return stepResult{}, err
+		}
+	}
+	// When the window opens: what is in Figma now is what goes to the client.
+	if len(art) > 0 {
 		// Any failure stops the node: retried on every tick, it would call
 		// Figma until the rate limit.
-		if err := e.syncChildren(ctx, tx, run, children); err != nil {
+		if err := e.syncChildren(ctx, tx, run, art); err != nil {
 			msg := userMessage(err)
 			if msg == "" {
 				slog.Error("flows: figma sync failed", "run_id", util.UUIDToString(run.id), "error", err)
@@ -203,7 +257,7 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 	var pending []unsentPost
 	var problems []string
 	already := 0
-	for _, c := range children {
+	for _, c := range ready {
 		if c.Status == "cancelled" || c.Status == "published" {
 			continue
 		}
@@ -235,9 +289,22 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 	if len(problems) > 0 {
 		return failed("corrija estes posts e rode o nó de novo: " + strings.Join(problems, "; ")), nil
 	}
-	output := map[string]any{"enviados": 0, "ja_enviados": already, "links": 0, "contato": "", "simulado": run.test}
+	output := map[string]any{"enviados": input.Sent, "ja_enviados": max(already-input.Sent, 0), "links": input.Links, "contato": input.Contact, "simulado": run.test}
+	// hold keeps the step running, with the window and counters it has so far.
+	hold := func() (stepResult, error) {
+		_, err := tx.Exec(ctx, `UPDATE ext_flow_node_run SET input = $2 WHERE id = $1`, step.ID, input)
+		return stepResult{}, err
+	}
 	if len(pending) == 0 {
-		return finished(output), nil
+		if waiting == 0 {
+			return finished(output), nil
+		}
+		// The next post to arrive opens a new window.
+		if input.Until.IsZero() {
+			return stepResult{}, nil
+		}
+		input.Until = time.Time{}
+		return hold()
 	}
 	if run.test {
 		output["enviados"] = len(pending)
@@ -257,21 +324,15 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 		}
 		contacts[p.project] = contact{name, phone}
 	}
-	// In review from now on, so another node of the project can take them along.
-	for _, p := range pending {
-		if err := e.SendToReview(ctx, run.ws, p.issue); err != nil {
-			return stepResult{}, err
-		}
-	}
-
 	now := e.now()
-	if input.Until.IsZero() {
+	opened := input.Until.IsZero()
+	if opened {
 		input.Until = now.Add(window).UTC().Truncate(time.Second)
-		if _, err := tx.Exec(ctx, `UPDATE ext_flow_node_run SET input = $2 WHERE id = $1`, step.ID, input); err != nil {
-			return stepResult{}, err
-		}
 	}
 	if now.Before(input.Until) || !businessHours(now) {
+		if opened {
+			return hold()
+		}
 		return stepResult{}, nil
 	}
 
@@ -279,7 +340,6 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 	for i, c := range children {
 		ids[i] = c.ID
 	}
-	links, sent := 0, 0
 	for project, person := range contacts {
 		var posts []linkPost
 		for _, p := range pending {
@@ -303,11 +363,15 @@ func (e *FlowEngine) sendApproval(ctx context.Context, tx pgx.Tx, run flowRun, n
 			if batch.SendError != "" {
 				return failed("o WhatsApp não foi enviado: " + batch.SendError + ". Rode o nó de novo."), nil
 			}
-			links++
-			sent += len(chunk)
-			output["contato"] = person.name
+			input.Links++
+			input.Sent += len(chunk)
+			input.Contact = person.name
 		}
 	}
-	output["enviados"], output["links"] = sent, links
+	output["enviados"], output["links"], output["contato"] = input.Sent, input.Links, input.Contact
+	if waiting > 0 {
+		input.Until = time.Time{}
+		return hold()
+	}
 	return finished(output), nil
 }

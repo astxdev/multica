@@ -166,8 +166,8 @@ func (a *API) createApprovalBatch(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			respondError(w, http.StatusInternalServerError, "failed to load issue")
 			return
-		case status == "cancelled":
-			respondError(w, http.StatusUnprocessableEntity, fmt.Sprintf("%q está cancelada", title))
+		case status != externalReview:
+			respondError(w, http.StatusUnprocessableEntity, fmt.Sprintf("%q precisa estar em revisão externa para ir ao cliente", title))
 			return
 		case !own.Valid:
 			respondError(w, http.StatusUnprocessableEntity, fmt.Sprintf("%q precisa estar em um projeto", title))

@@ -67,9 +67,14 @@ Desligadas por padrão no servidor. O `docker-compose.ext.yml` liga todas.
 - **Reels:** um vídeo MP4/MOV entregue na issue vira reel no Instagram e no Facebook (`social_meta_reels.go`) e aparece com player na página do cliente. A Meta baixa o arquivo pela rota `signed-download` já existente; não há envio por upload, então `MULTICA_PUBLIC_URL` é obrigatória.
 - O Instagram só aceita JPEG: a Meta busca a arte em `/api/ext-media/{id}.jpg` (rota em `router.go`), que converte na entrega.
 
+## Envio para o cliente (`FF_EXT_CLIENT_APPROVAL`)
+
+- Só vai no link o post que está em revisão externa (`in_review`), no nó "Enviar para o cliente", no "Gerar link", no "Enviar no WhatsApp" e no envio em lote. O servidor não move o post para lá: é decisão de uma pessoa.
+- O nó segue em andamento enquanto houver post do passo que ainda não foi enviado nem encerrado; os que chegarem depois vão em outro link.
+
 ## Arte vinda do Figma (`FF_EXT_CLIENT_APPROVAL`)
 
-- O post que tem `"figma": [links]` no bloco json usa o Figma como fonte da arte. Antes de criar um link para o cliente (nó "Enviar para o cliente", "Gerar link", "Enviar no WhatsApp" e envio em lote) o servidor exporta os frames em PNG 1x (`figma.go`, `figma_sync.go`). No fluxo, isso acontece logo depois da revisão interna.
+- O post que tem `"figma": [links]` no bloco json usa o Figma como fonte da arte. Antes de criar um link para o cliente (nó "Enviar para o cliente", "Gerar link", "Enviar no WhatsApp" e envio em lote) o servidor exporta os frames em PNG 1x (`figma.go`, `figma_sync.go`). No fluxo, isso acontece quando o post chega à revisão externa.
 - Só há entrega nova quando os pixels mudam: um comentário "Arte atualizada a partir do Figma", em nome de quem pediu, registrado em `ext_figma_export`. É essa tabela que faz as imagens de um comentário de pessoa contarem como arte.
 - Se a exportação falhar, nenhum link é criado e o nó falha: o cliente não recebe arte antiga.
 - Botão **Atualizar do Figma** na seção "Aprovação do cliente" da issue. Token pessoal (escopo `file_content:read`) em Configurações > Redes sociais, cifrado com `EXT_SECRETS_KEY`.

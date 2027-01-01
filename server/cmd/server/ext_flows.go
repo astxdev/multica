@@ -67,7 +67,6 @@ func startFlowEngine(pool *pgxpool.Pool, flags *featureflag.Service, issues *ser
 	}
 	if engine.RequireClientApproval && statuses != nil {
 		engine.Hermes = ext.HermesFromEnv()
-		engine.SendToReview = statuses.SendIssueToClientReview
 		engine.Art = newArtSync(pool, statuses)
 	}
 	go engine.Run(context.Background())

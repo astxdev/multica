@@ -62,9 +62,6 @@ type FlowEngine struct {
 	Hermes *Hermes
 	// Art refreshes posts from Figma before send_approval; nil without storage.
 	Art *ArtSync
-	// SendToReview moves a post to the external review status. Injected by the
-	// router, so it behaves like a change made by a person.
-	SendToReview func(ctx context.Context, workspace, issue pgtype.UUID) error
 	// CreateIssue creates an issue assigned to the agent, which enqueues its
 	// task. Injected by the router: this package cannot import the service layer.
 	CreateIssue func(ctx context.Context, in AgentIssue) (pgtype.UUID, error)
