@@ -203,8 +203,8 @@ func (a *API) createClientApproval(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		respondError(w, http.StatusInternalServerError, "failed to load issue")
 		return
-	case status == "cancelled":
-		respondError(w, http.StatusUnprocessableEntity, "a issue está cancelada")
+	case status != externalReview:
+		respondError(w, http.StatusUnprocessableEntity, "mova a issue para revisão externa antes de enviar para o cliente")
 		return
 	case !project.Valid:
 		respondError(w, http.StatusUnprocessableEntity, "a issue precisa estar em um projeto para achar o contato do cliente")

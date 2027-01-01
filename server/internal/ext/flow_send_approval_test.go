@@ -103,10 +103,6 @@ func (s *sendHarness) tick(at time.Time) {
 	e.Hermes = s.hermes
 	e.Art = s.art
 	e.Now = func() time.Time { return at }
-	e.SendToReview = func(ctx context.Context, ws, issue pgtype.UUID) error {
-		_, err := s.pool.Exec(ctx, `UPDATE issue SET status = 'in_review' WHERE id = $1 AND workspace_id = $2`, issue, ws)
-		return err
-	}
 	if err := e.Advance(context.Background(), s.run); err != nil {
 		s.t.Fatal(err)
 	}
@@ -123,16 +119,12 @@ func (s *sendHarness) linked(issue pgtype.UUID) bool {
 func TestSendApprovalGroupsEverythingInOneLink(t *testing.T) {
 	s := newSendHarness(t)
 	future := s.now.Add(10 * 24 * time.Hour)
-	own := s.post("meu", "in_review_internal", future, true)
+	own := s.post("meu", "in_review", future, true)
 	leftover := s.post("de outro fluxo", "in_review", future, false)
 	stale := s.post("esquecido", "in_review", s.now.Add(-48*time.Hour), false)
 	internal := s.post("ainda interno", "in_review_internal", future, false)
 
 	s.tick(s.now)
-	var status string
-	if err := s.pool.QueryRow(context.Background(), `SELECT status FROM issue WHERE id = $1`, own).Scan(&status); err != nil || status != "in_review" {
-		t.Fatalf("the post must go to external review at once: %q, %v", status, err)
-	}
 	s.tick(s.now.Add(29 * time.Minute))
 	if len(s.sent) != 0 {
 		t.Fatalf("must hold for the window: %+v", s.sent)
@@ -152,7 +144,7 @@ func TestSendApprovalGroupsEverythingInOneLink(t *testing.T) {
 
 func TestSendApprovalWaitsForBusinessHours(t *testing.T) {
 	s := newSendHarness(t)
-	s.post("meu", "in_review_internal", s.now.Add(10*24*time.Hour), true)
+	s.post("meu", "in_review", s.now.Add(10*24*time.Hour), true)
 	night := s.now.Add(10 * time.Hour) // Monday 22h
 	s.tick(night)
 	s.tick(night.Add(time.Hour))
@@ -184,7 +176,7 @@ func TestSendApprovalSkipsWhatWasAlreadySent(t *testing.T) {
 
 func TestSendApprovalFailureCanBeSentAgain(t *testing.T) {
 	s := newSendHarness(t)
-	issue := s.post("meu", "in_review_internal", s.now.Add(10*24*time.Hour), true)
+	issue := s.post("meu", "in_review", s.now.Add(10*24*time.Hour), true)
 	s.fail = true
 	s.tick(s.now)
 	s.tick(s.now.Add(time.Hour))
@@ -209,12 +201,41 @@ func TestSendApprovalFailureCanBeSentAgain(t *testing.T) {
 
 func TestSendApprovalNeedsAContact(t *testing.T) {
 	s := newSendHarness(t)
-	s.post("meu", "in_review_internal", s.now.Add(10*24*time.Hour), true)
+	s.post("meu", "in_review", s.now.Add(10*24*time.Hour), true)
 	if _, err := s.pool.Exec(context.Background(), `DELETE FROM project_resource WHERE workspace_id = $1`, s.ws); err != nil {
 		t.Fatal(err)
 	}
 	s.tick(s.now)
 	if run, msg := s.runStatus(); run != "failed" || !strings.Contains(msg, "contato") {
 		t.Fatalf("run: %s %s", run, msg)
+	}
+}
+
+func TestSendApprovalNeverSendsWhatIsNotInExternalReview(t *testing.T) {
+	s := newSendHarness(t)
+	future := s.now.Add(10 * 24 * time.Hour)
+	first := s.post("pronto", "in_review", future, true)
+	late := s.post("interno", "in_review_internal", future, true)
+
+	s.tick(s.now)
+	s.tick(s.now.Add(31 * time.Minute))
+	if len(s.sent) != 1 || !s.linked(first) || s.linked(late) {
+		t.Fatalf("only the post in external review goes: %+v", s.sent)
+	}
+	var status string
+	if err := s.pool.QueryRow(context.Background(), `SELECT status FROM issue WHERE id = $1`, late).Scan(&status); err != nil || status != "in_review_internal" {
+		t.Fatalf("the node must not move posts: %q, %v", status, err)
+	}
+	s.tick(s.now.Add(2 * time.Hour))
+	if run, msg := s.runStatus(); run != "running" || len(s.sent) != 1 {
+		t.Fatalf("must wait for the other post: %s %s, %d messages", run, msg, len(s.sent))
+	}
+
+	s.seedRows(`UPDATE issue SET status = 'in_review' WHERE id = $1`, late)
+	s.tick(s.now.Add(3 * time.Hour))
+	s.tick(s.now.Add(3*time.Hour + 31*time.Minute))
+	s.tick(s.now.Add(3*time.Hour + 32*time.Minute)) // the output node
+	if run, msg := s.runStatus(); run != "completed" || len(s.sent) != 2 || !s.linked(late) {
+		t.Fatalf("second link: %s %s, %d messages", run, msg, len(s.sent))
 	}
 }

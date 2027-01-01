@@ -321,7 +321,7 @@ func TestSendApprovalSendsWhatIsInFigma(t *testing.T) {
 	f := newFigmaHarness(t, s.socialHarness)
 	f.saveToken()
 	future := s.now.Add(10 * 24 * time.Hour)
-	issue := s.child("post", "in_review_internal", postBlock(future, figmaExtra("1:1")))
+	issue := s.child("post", "in_review", postBlock(future, figmaExtra("1:1")))
 	s.seedRows(`UPDATE issue SET project_id = $2 WHERE id = $1`, issue, s.project)
 	f.store(issue, f.comment(issue, "agent"), testPNG(1, png.DefaultCompression))
 	f.frames["1:1"] = testPNG(2, png.DefaultCompression)
@@ -335,14 +335,14 @@ func TestSendApprovalSendsWhatIsInFigma(t *testing.T) {
 	}
 	got := f.published(issue)
 	if len(got) != 1 || !bytes.Equal(got[0], testPNG(2, png.DefaultCompression)) {
-		t.Fatal("the art at the internal approval is what goes")
+		t.Fatal("the art at the opening of the window is what goes")
 	}
 }
 
 func TestSendApprovalStopsWhenFigmaFails(t *testing.T) {
 	s := newSendHarness(t)
 	f := newFigmaHarness(t, s.socialHarness)
-	issue := s.child("post", "in_review_internal", postBlock(s.now.Add(10*24*time.Hour), figmaExtra("1:1")))
+	issue := s.child("post", "in_review", postBlock(s.now.Add(10*24*time.Hour), figmaExtra("1:1")))
 	s.seedRows(`UPDATE issue SET project_id = $2 WHERE id = $1`, issue, s.project)
 	f.store(issue, f.comment(issue, "agent"), testPNG(1, png.DefaultCompression))
 	s.art = f.art
